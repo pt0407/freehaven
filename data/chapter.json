@@ -1,0 +1,205 @@
+{
+  "title": "Chapter One: Holdouts",
+  "setting": "New York, the East Village",
+  "places": {
+    "arrive": {
+      "name": "Astor Place, where Rafa arrives",
+      "at": [
+        "Astor Place",
+        "Lafayette Street"
+      ],
+      "xz": [
+        -458.1,
+        -135.9
+      ]
+    },
+    "home": {
+      "name": "Marisol's walk-up (safehouse)",
+      "at": [
+        "East 7th Street",
+        "Avenue A"
+      ],
+      "safehouse": true,
+      "xz": [
+        226.5,
+        295.5
+      ]
+    },
+    "park": {
+      "name": "Tompkins Square Park",
+      "park": "Tompkins Square Park",
+      "xz": [
+        373.7,
+        309.9
+      ]
+    },
+    "gym": {
+      "name": "Lou's gym",
+      "at": [
+        "East 4th Street",
+        "Avenue A"
+      ],
+      "xz": [
+        91.3,
+        499.8
+      ]
+    },
+    "pawn": {
+      "name": "Dee's pawnshop",
+      "at": [
+        "East 9th Street",
+        "Avenue B"
+      ],
+      "xz": [
+        476.5,
+        269.3
+      ]
+    },
+    "garage": {
+      "name": "Teo's garage",
+      "at": [
+        "East 12th Street",
+        "1st Avenue"
+      ],
+      "xz": [
+        207.6,
+        -151.6
+      ]
+    },
+    "lawyer": {
+      "name": "Sable's lawyer",
+      "at": [
+        "East 13th Street",
+        "Broadway"
+      ],
+      "xz": [
+        -402.0,
+        -587.9
+      ]
+    },
+    "cemetery": {
+      "name": "The marble cemetery",
+      "park": "New York Marble Cemetery",
+      "xz": [
+        -412.2,
+        346.9
+      ]
+    },
+    "movers": {
+      "name": "Clean Slate Movers, the yard",
+      "at": [
+        "East 4th Street",
+        "Bowery"
+      ],
+      "xz": [
+        -448.1,
+        181.0
+      ]
+    },
+    "convoy": {
+      "name": "The convoy road",
+      "at": [
+        "East Houston Street",
+        "2nd Avenue"
+      ],
+      "xz": [
+        -431.1,
+        558.9
+      ]
+    },
+    "tower": {
+      "name": "Sable's sales office and roof",
+      "at": [
+        "East 5th Street",
+        "Cooper Square"
+      ],
+      "xz": [
+        -427.8,
+        123.0
+      ]
+    },
+    "square": {
+      "name": "Stuyvesant Square",
+      "at": [
+        "East 15th Street",
+        "2nd Avenue"
+      ],
+      "xz": [
+        138.6,
+        -469.1
+      ]
+    }
+  },
+  "missions": [
+    {
+      "act": 1,
+      "n": 1,
+      "title": "Last Stop",
+      "place": "arrive",
+      "to": "home"
+    },
+    {
+      "act": 1,
+      "n": 2,
+      "title": "No Heat",
+      "place": "home"
+    },
+    {
+      "act": 1,
+      "n": 3,
+      "title": "Hands",
+      "place": "gym"
+    },
+    {
+      "act": 1,
+      "n": 4,
+      "title": "Borrowed",
+      "place": "garage",
+      "to": "park"
+    },
+    {
+      "act": 2,
+      "n": 5,
+      "title": "Paper Trail",
+      "place": "lawyer",
+      "to": "square"
+    },
+    {
+      "act": 2,
+      "n": 6,
+      "title": "Pawned",
+      "place": "pawn"
+    },
+    {
+      "act": 2,
+      "n": 7,
+      "title": "Stoop Night",
+      "place": "home"
+    },
+    {
+      "act": 2,
+      "n": 8,
+      "title": "Old Names",
+      "place": "cemetery"
+    },
+    {
+      "act": 3,
+      "n": 9,
+      "title": "Inventory",
+      "place": "movers"
+    },
+    {
+      "act": 3,
+      "n": 10,
+      "title": "Moving Day",
+      "place": "convoy",
+      "to": "park"
+    },
+    {
+      "act": 3,
+      "n": 11,
+      "title": "Key Money",
+      "place": "tower"
+    }
+  ]
+}

@@ -1,0 +1,259 @@
+// Three materials make the city: the detailed walls and ironwork, the glass with
+// a room behind every pane, and the flat stand-in for buildings far away, which
+// draws the same windows in the same places.
+import { WIDE } from '../scale.js';
+import * as THREE from 'three';
+import { materials, M, TILE } from './textures.js';
+import { REACH, PANE } from './soup.js';
+
+// cells across the map that can be swapped for detail: all of the city's ground
+export const ORIGIN = Math.ceil(700 * WIDE / 64) * 64;
+export const MASK = ORIGIN / 32;
+
+export function solidMaterial(night) {
+  const { paint, relief } = materials();
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.paintMap = { value: paint };
+    shader.uniforms.reliefMap = { value: relief };
+    shader.uniforms.tile = { value: TILE };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vLayer;\nvarying vec2 vWall;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvLayer = color.a * 255.0;\nvWall = uv * ${REACH.toFixed(1)};`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform mediump sampler2DArray paintMap;
+uniform mediump sampler2DArray reliefMap;
+uniform float tile[${TILE.length}];
+varying float vLayer;
+varying vec2 vWall;`)
+      .replace('#include <map_fragment>', `int wall = int(floor(vLayer + 0.5));
+vec2 at = vWall / tile[wall];
+vec4 texel = texture(paintMap, vec3(at, float(wall)));
+vec4 bump = texture(reliefMap, vec3(at, float(wall)));
+vec3 mortar = mix(vec3(0.34, 0.31, 0.27), diffuseColor.rgb, 0.3);
+diffuseColor.rgb = mix(diffuseColor.rgb * texel.rgb * 1.99, mortar, texel.a * 0.85);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = bump.a;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{
+  vec3 up = normalize(viewMatrix[1].xyz);
+  if (abs(dot(normal, up)) < 0.9) {
+    vec3 t = normalize(cross(up, normal));
+    vec3 b = cross(normal, t);
+    vec3 n = bump.rgb * 2.0 - 1.0;
+    normal = normalize(t * n.x + b * n.y + normal * n.z);
+  }
+}`);
+  };
+  material.customProgramCacheKey = () => 'bld-solid';
+  return material;
+}
+
+// what is seen through a pane: a box of a room, worked out per pixel
+const ROOM = `
+float rnd(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
+vec3 roomSeen(vec3 ray, vec3 n, vec2 at, vec4 pane, vec2 kind, out float lamp) {
+  vec3 t = vec3(n.z, 0.0, -n.x);
+  vec3 d = vec3(dot(ray, t), ray.y, max(0.02, -dot(ray, n)));
+  float seed = kind.x, use = kind.y;
+  float side = use > 0.5 ? 1.4 : 0.35 + rnd(seed) * 1.1;
+  float depth = use > 0.5 && use < 1.5 ? 5.5 : 2.8 + rnd(seed + 1.0) * 2.4;
+  vec3 lo = vec3(-side, -pane.z, 0.0), hi = vec3(pane.x + side, pane.w - pane.z, depth);
+  vec3 p = vec3(at, 0.0);
+  vec3 far = vec3(d.x > 0.0 ? hi.x : lo.x, d.y > 0.0 ? hi.y : lo.y, hi.z);
+  vec3 k = (far - p) / (d + vec3(1e-4));
+  float reach = min(min(abs(k.x), abs(k.y)), k.z);
+  vec3 q = p + d * reach;
+  vec3 wallColour = 0.25 + 0.55 * vec3(rnd(seed + 2.0), rnd(seed + 3.0), rnd(seed + 4.0));
+  wallColour = mix(wallColour, vec3(0.72, 0.66, 0.55), 0.55);
+  vec3 c;
+  if (reach == k.z) {
+    c = wallColour * 0.85;
+    vec2 w = vec2((q.x - lo.x) / (hi.x - lo.x), (q.y - lo.y) / (hi.y - lo.y));
+    if (use > 0.5 && use < 1.5) {
+      // shelf boards with jars, boxes and bottles of different heights
+      float rows = w.y * 6.0, items = w.x * (hi.x - lo.x) * 6.0;
+      float n = floor(items) + floor(rows) * 57.0 + seed;
+      float tall = 0.25 + rnd(n) * 0.55;
+      vec3 goods = mix(vec3(rnd(n + 1.0), rnd(n + 2.0), rnd(n + 3.0)), vec3(0.45, 0.3, 0.18), 0.55);
+      if (w.y < 0.82) {
+        if (fract(rows) < 0.08) c = vec3(0.2, 0.13, 0.08);
+        else if (fract(rows) < 0.08 + tall * 0.8 && abs(fract(items) - 0.5) < 0.28 + rnd(n + 4.0) * 0.18) c = goods * (0.55 + 0.45 * fract(items));
+        else c *= 0.6;
+      }
+    } else {
+      // a picture, and a piece of furniture against the wall
+      float px = 0.2 + rnd(seed + 5.0) * 0.5;
+      if (abs(w.x - px) < 0.1 && abs(w.y - 0.62) < 0.1) c = vec3(0.12, 0.2, 0.28) + rnd(seed + 6.0) * 0.3;
+      if (abs(w.x - (1.0 - px)) < 0.17 && w.y < 0.34) c = vec3(0.19, 0.11, 0.06) * (0.8 + rnd(seed + 7.0));
+    }
+  } else if (reach == abs(k.y)) {
+    c = d.y > 0.0 ? vec3(0.72) : vec3(0.24, 0.15, 0.09) * (0.85 + 0.3 * step(0.5, fract(q.x * 6.0)));
+  } else c = wallColour * 0.62;
+  // corners are darker
+  c *= 0.55 + 0.45 * smoothstep(0.0, 0.5, min(q.y - lo.y, depth - q.z + 0.3));
+  c *= 1.0 - 0.45 * q.z / depth;
+  lamp = smoothstep(2.6, 0.0, length(vec3(q.x - pane.x * 0.5, q.y - (hi.y - 0.25), q.z - depth * 0.45))) + 0.35;
+  return c;
+}`;
+
+export function glassMaterial(night) {
+  const material = new THREE.MeshStandardMaterial({ color: 0x131c27, roughness: 0.03, metalness: 0.5, envMapIntensity: 1.1 });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.night = night;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 pane;\nattribute vec2 kind;\nvarying vec4 vPane;\nvarying vec2 vKind;\nvarying vec2 vAt2;\nvarying vec3 vSpot;\nvarying vec3 vFace;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+vPane = pane * ${PANE.toFixed(1)}; vKind = kind; vAt2 = uv * ${PANE.toFixed(1)};
+vSpot = (modelMatrix * vec4(position, 1.0)).xyz;
+vFace = normalize(mat3(modelMatrix) * normal);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform float night;\nvarying vec4 vPane;\nvarying vec2 vKind;\nvarying vec2 vAt2;\nvarying vec3 vSpot;\nvarying vec3 vFace;\n${ROOM}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{
+  float lamp;
+  vec3 seen = roomSeen(normalize(vSpot - cameraPosition), normalize(vFace), vAt2, vPane, vKind, lamp);
+  float seed = vKind.x, use = vKind.y;
+  vec2 w = vAt2 / vPane.xy;
+  // blinds pulled part of the way down, or curtains to either side
+  float dress = rnd(seed + 8.0);
+  float covered = 0.0;
+  if (use < 0.5) {
+    if (dress < 0.34) covered = step(1.0 - (0.2 + rnd(seed + 9.0) * 0.75), w.y) * (0.82 + 0.18 * step(0.35, fract(vAt2.y * 16.0)));
+    else if (dress < 0.62) covered = step(min(w.x, 1.0 - w.x), 0.1 + rnd(seed + 9.0) * 0.2) * (0.8 + 0.2 * sin(w.x * 70.0));
+    if (covered > 0.0) {
+      vec3 cloth = mix(vec3(0.78, 0.74, 0.64), vec3(0.25 + rnd(seed + 10.0) * 0.5, 0.22 + rnd(seed + 11.0) * 0.3, 0.3), step(0.34, dress));
+      seen = mix(seen, cloth * covered * 0.8, step(0.01, covered));
+    }
+  }
+  float on = step(0.66, rnd(seed + 12.0));
+  if (use > 0.5) on = 1.0;
+  vec3 warm = mix(vec3(1.0, 0.62, 0.3), vec3(0.72, 0.82, 1.0), step(0.82, rnd(seed + 13.0)));
+  float day = 1.0 - night;
+  // a stained window is its own colour
+  if (use > 3.5) {
+    vec2 cell = floor(vAt2 * 4.0);
+    seen = 0.15 + 0.75 * vec3(rnd(cell.x + cell.y * 7.0), rnd(cell.x * 3.0 + cell.y), rnd(cell.x + cell.y * 13.0 + 2.0));
+    seen *= step(0.06, fract(vAt2.x * 4.0)) * step(0.06, fract(vAt2.y * 4.0));
+    on = 1.0;
+  }
+  totalEmissiveRadiance += seen * (day * (use > 0.5 && use < 1.5 ? 0.42 : 0.13) + night * on * lamp * warm * 1.6 + night * 0.012);
+  diffuseColor.rgb *= 1.0 - covered * 0.6;
+}`);
+  };
+  material.customProgramCacheKey = () => 'bld-glass';
+  return material;
+}
+
+// far away: one flat wall, painted by the pixel. `mask` says which cells have
+// their real buildings standing, so these can get out of the way.
+// The state map's walls come packed small (`packed`): state-worker.js.
+export function farMaterial(night, mask, packed = false) {
+  const { paint } = materials();
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true });
+  const collapse = (shader) => {
+    shader.uniforms.mask = { value: mask };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute ${packed ? 'vec4' : 'vec2'} home;\nuniform mediump sampler2D mask;`)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+if (${packed ? 'mod(home.w, 2.0) > 0.5 && ' : ''}texelFetch(mask, ivec2(home.xy), 0).r > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`);
+  };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.paintMap = { value: paint };
+    shader.uniforms.night = night;
+    collapse(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+${packed ? 'attribute vec2 wall;' : 'attribute float layer;'}
+attribute vec4 style;
+attribute vec4 rise;
+varying float vLayer;
+varying vec2 vWall;
+varying vec4 vStyle;
+varying vec4 vRise;`)
+      .replace('#include <begin_vertex>', packed ? `#include <begin_vertex>
+vLayer = home.z; vWall = wall / 64.0; vStyle = style / 4096.0; vRise = rise / 64.0;
+if (home.w > 1.5) vRise.x = -max(0.1, vRise.x);
+vColor.rgb *= vColor.rgb;` : '#include <begin_vertex>\nvLayer = layer; vWall = uv; vStyle = style; vRise = rise;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform mediump sampler2DArray paintMap;
+uniform float night;
+varying float vLayer;
+varying vec2 vWall;
+varying vec4 vStyle;
+varying vec4 vRise;`)
+      .replace('#include <map_fragment>', `int wall = int(floor(vLayer + 0.5));
+const float tile[${TILE.length}] = float[](${TILE.map((v) => v.toFixed(2)).join(', ')});
+vec4 texel = texture(paintMap, vec3(vWall / tile[wall], float(wall)));
+diffuseColor.rgb = mix(diffuseColor.rgb * texel.rgb * 1.99, mix(vec3(0.34, 0.31, 0.27), diffuseColor.rgb, 0.3), texel.a * 0.85);
+float pane = 0.0, litRoom = 0.0, shopGlow = 0.0;
+// style: bay width, storey height, window width and height. rise: sill, ground
+// storey, storeys above it, roofline
+if (vRise.w > 0.0) {
+  float u = vWall.x, y = vWall.y;
+  float soft = clamp(1.0 - fwidth(u) * 1.6, 0.0, 1.0);
+  if (y > vRise.y && vStyle.x > 0.0) {
+    float f = floor((y - vRise.y) / vStyle.y);
+    float fy = y - vRise.y - f * vStyle.y - abs(vRise.x);
+    float bay = floor((u - 0.25) / vStyle.x);
+    float bx = u - 0.25 - bay * vStyle.x - (vStyle.x - vStyle.z) * 0.5;
+    if (f < vRise.z && u > 0.25 && bx > 0.0 && bx < vStyle.z) {
+      if (fy > 0.0 && fy < vStyle.w) {
+        float edge = step(bx, 0.07) + step(vStyle.z - 0.07, bx) + step(fy, 0.07) + step(vStyle.w - 0.07, fy) + step(abs(fy - vStyle.w * 0.5), 0.04);
+        pane = 1.0 - clamp(edge, 0.0, 1.0);
+        // no two windows alike: the sky in the upper glass, a blind part way down, curtains
+        vec2 who = vec2(bay, f) + vec2(vStyle.x * 7.0, vRise.w);
+        float lot = fract(sin(dot(who, vec2(41.3, 289.1))) * 43758.5453);
+        float more = fract(lot * 91.7);
+        float up = clamp(fy / vStyle.w, 0.0, 1.0);
+        vec3 glassy = mix(vec3(0.03, 0.035, 0.045), vec3(0.17, 0.24, 0.34), up * up * (0.4 + 0.6 * more));
+        if (lot < 0.34 && up > 1.0 - (0.25 + more * 0.55)) glassy = mix(vec3(0.46, 0.43, 0.36), vec3(0.62, 0.62, 0.6), more) * (0.9 + 0.1 * step(0.5, fract(fy * 9.0)));
+        else if (lot > 0.82 && abs(bx / vStyle.z - 0.5) > 0.22 + more * 0.12) glassy = mix(vec3(0.3, 0.12, 0.1), vec3(0.45, 0.44, 0.4), more);
+        diffuseColor.rgb = mix(vec3(0.5, 0.48, 0.44), mix(glassy, diffuseColor.rgb, 1.0 - soft), pane);
+        litRoom = step(0.66, more) * pane;
+        // the wall's own thickness, in shade over the top of the glass
+        diffuseColor.rgb *= 1.0 - 0.6 * soft * smoothstep(vStyle.w - 0.32, vStyle.w - 0.1, fy);
+      } else if ((fy > -0.12 && fy <= 0.0) || (fy >= vStyle.w && fy < vStyle.w + 0.2)) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.39, 0.33), soft);
+    }
+    // too far to tell one window from the next: all of them together, as a tone
+    float share = vStyle.z * vStyle.w / max(0.01, vStyle.x * vStyle.y);
+    if (y < vRise.y + vRise.z * vStyle.y) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.075, 0.1), share * 0.85 * (1.0 - soft));
+    // by night they stay points of light: windows in twos, fours and eights
+    float span = exp2(ceil(max(0.0, log2(max(fwidth(u) / vStyle.x, fwidth(y) / vStyle.y) * 2.2))));
+    vec2 group = floor(vec2((u - 0.25) / vStyle.x, f) / span) + vec2(vStyle.x * 7.0, vRise.w);
+    float glint = fract(sin(dot(group, vec2(41.3, 289.1))) * 43758.5453);
+    if (y < vRise.y + vRise.z * vStyle.y) litRoom = mix(step(0.8, glint) * (0.25 + 0.5 * fract(glint * 37.0)) / (0.6 + 0.4 * span), litRoom, soft);
+    else litRoom = 0.0;
+  } else if (y < vRise.y && vRise.y > 3.0 && vStyle.x > 0.0 && vRise.x < 0.0) {
+    float bx = mod(u, 4.6);
+    float shop = floor(u / 4.6) + vRise.w * 3.1;
+    float lot = fract(sin(shop * 127.1) * 43758.5453);
+    vec3 fascia = 0.32 * (0.5 + 0.5 * cos(6.2832 * (lot + vec3(0.0, 0.33, 0.67))));
+    if (bx > 0.3 && bx < 4.3 && y > 3.05 && y < 3.75) {
+      // the name board, with lettering too small to read from here
+      float letter = step(0.45, fract(sin(floor(u * 4.2) * 78.2 + shop) * 437.5)) * step(3.22, y) * step(y, 3.58) * step(0.8, bx) * step(bx, 3.8);
+      diffuseColor.rgb = mix(fascia, vec3(0.82, 0.8, 0.72), letter * soft);
+    } else if (y > 0.55 && y < 2.95 && bx > 0.35 && bx < 4.25) {
+      // goods on shelves behind the glass, and the door
+      float item = fract(sin(dot(vec2(floor(u * 5.0), floor(y * 2.6)), vec2(12.99, 78.23))) * 43758.5453);
+      vec3 goods = mix(vec3(0.06, 0.05, 0.045), 0.3 * (0.5 + 0.5 * cos(6.2832 * (item + vec3(0.0, 0.33, 0.67)))), step(0.55, item) * step(y, 2.1) * soft);
+      float frame = step(abs(bx - 3.2), 0.05) + step(abs(bx - 0.4), 0.05) + step(abs(bx - 4.2), 0.05) + step(abs(y - 2.45), 0.04);
+      diffuseColor.rgb = mix(goods, vec3(0.2, 0.19, 0.17), min(frame, 1.0));
+      pane = 0.6 * (1.0 - min(frame, 1.0));
+      shopGlow = 1.0;
+    } else if (y <= 0.55) diffuseColor.rgb *= 0.5;
+  }
+  if (y > vRise.w - 0.55) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.13, 0.1), 0.75);
+}`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(0.88, 0.08, pane);')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = pane * 0.55;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += night * (litRoom * vec3(1.0, 0.62, 0.3) * 0.9 + shopGlow * vec3(0.8, 0.7, 0.5) * 0.45);`);
+  };
+  material.customProgramCacheKey = () => (packed ? 'bld-far-packed' : 'bld-far');
+  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  depth.onBeforeCompile = collapse;
+  depth.customProgramCacheKey = () => (packed ? 'bld-far-depth-packed' : 'bld-far-depth');
+  return { material, depth };
+}
