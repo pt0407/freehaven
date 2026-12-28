@@ -42,14 +42,14 @@ export class Spans {
   #far(b, x, z) { const dx = x - b.a[0], dz = z - b.a[1], s = Math.max(0, Math.min(b.L, dx * b.t[0] + dz * b.t[1])); return Math.hypot(dx - b.t[0] * s, dz - b.t[1] * s); }
 
   update(dt, at, budget = 2) {
-    if (this.job) { const until = performance.now() + budget; while (performance.now() < until) if (this.job.next().done) { this.job = null; break; } }
+    if (this.job) { const until = performance.now() + budget; while (performance.now() < until) if (this.job.next().done) { this.job = this.making = null; break; } }
     else if (this.join) { const until = performance.now() + budget; while (performance.now() < until) if (this.join.next().done) { this.join = null; break; } }
     if ((this.tick -= dt) > 0) return;
     this.tick = 0.3; this.near = [];
     const { game } = this, home = game.frames.home;
     for (const b of this.all) {
       const d = home ? this.#far(b, at.x, at.z) : 1e9;
-      if (d < SEEN && !b.meshes && !this.job) { b.meshes = []; this.job = this.#build(b); } else if (d > SEEN * 1.25 && b.meshes?.length) { for (const m of b.meshes) { game.scene.remove(m); m.geometry.dispose(); } b.meshes = null; }
+      if (d < SEEN && !b.meshes && !this.job) { b.meshes = []; this.job = this.#build(b); this.making = b; } else if (d > SEEN * 1.25 && b.meshes?.length) { if (this.making === b) this.job = this.making = null; for (const m of b.meshes) { game.scene.remove(m); m.geometry.dispose(); } b.meshes = null; }
       if (d < NEAR && !b.joined && !this.join) { b.joined = true; this.join = this.#joining(b); } else if (d > NEAR * 1.2 && b.joined) { if (this.join) { through(this.join); this.join = null; } b.joined = false; game.nav.dropChunk(b.id); game.boroughs.removeSquare(b.id); }
       if (d < SOLID && b.meshes?.length) { this.near.push(b); if (!b.solid) this.#wall(b); } else if (b.solid) { b.solid = false; game.world.dropWalls(b.id); }
     }

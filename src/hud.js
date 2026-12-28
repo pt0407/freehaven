@@ -266,6 +266,7 @@ export class Hud {
     const country = big && !!this.chart.image && Chart.far(scale);
     if (country) this.chart.draw(g, centre, reach, scale); else if (big) this.view.draw(g, centre, reach, scale, this.chart);
     else this.view.small(g, centre, Math.hypot(cx, Math.max(cy, c.height - cy)) / scale, scale);
+    if (!country) this.game.sights?.draw(g, centre, reach);
     const view = g.getTransform();
     const where = (x, z) => [view.a * x + view.c * z + view.e, view.b * x + view.d * z + view.f];
     this.where = where;
@@ -281,7 +282,7 @@ export class Hud {
     g.setTransform(1, 0, 0, 1, 0, 0);
     const box = [0, 0, c.width - panel, c.height - (big ? 44 : 36)];
     if (big ? scale > 0.25 : scale > 0.45) this.view.labels(g, where, turn, scale, box, centre, big ? 22 : 19);
-    if (country) this.chart.names(g, where, scale, box); else if (big) this.view.places(g, where, scale, box, 22);
+    if (country) this.chart.names(g, where, scale, box); else if (big) { this.view.places(g, where, scale, box, 22); this.game.sights?.names(g, where, scale, box, 20); }
     g.textAlign = 'center';
     g.textBaseline = 'middle';
 

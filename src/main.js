@@ -73,12 +73,14 @@ import { TIDE } from './giga/surface.js';
 import { Bridges } from './giga/bridges.js';
 import { Viaducts } from './giga/viaducts.js';
 import { Spans } from './spans.js';
+import { Sights } from './sights/index.js';
 import { Frames } from './giga/frames.js';
 import { Gps } from './gps.js';
 import { Trip } from './trip.js';
 import { Density } from './density.js';
 import { Routines } from './routines.js';
 import { Famous } from './famous.js';
+import { Finds } from './finds.js';
 import { settings } from './settings.js';
 import { Signals } from './signals.js';
 import { Kerbs } from './kerbs.js';
@@ -327,12 +329,16 @@ class Game {
       this.bridges = this.state.bridges = new Bridges(this);         // what carries a road over an interstate
       this.viaducts = this.state.viaducts = new Viaducts(this, this.bridges.stone);       // and an interstate through a town
       this.spans = new Spans(this);                                  // and over the rivers of New York
-      this.world.bridge = (x, z, y) => this.viaducts.floor(x, z, y) ?? this.bridges.floor(x, z, y) ?? this.spans.floor(x, z, y);
-      await Promise.all([this.homes.load(), this.dressing.shelf.ready]);
+      this.world.bridge = (x, z, y, own = null) => this.viaducts.floor(x, z, y ?? own) ?? this.bridges.floor(x, z, y) ?? this.spans.floor(x, z, y);
+      this.world.along = (x, z, fx, fz) => this.viaducts.along(x, z, fx, fz);
+      this.world.roofed = (x, z, y, room) => this.viaducts.over(x, z, y, room);
+      this.sights = new Sights(this, NIGHT);                         // stadiums, capitols, airports
+      scene.add(this.sights.group);
+      await Promise.all([this.homes.load(), this.dressing.shelf.ready, this.sights.load()]);
       await this.world.refit(this.dressing.shelf, Shelf.geometry);    // hydrants, lamps, baskets and benches of the first blocks
       Fitout.shelf = this.dressing.shelf;                            // rooms are furnished from the same workers
       const rail = this.world.upper;
-      this.world.upper = (x, z, y) => { const a = rail?.(x, z, y), b = this.homes.floor(x, z, y); return a == null ? b : b == null ? a : Math.max(a, b); };
+      this.world.upper = (x, z, y) => { let h = rail?.(x, z, y) ?? null; for (const b of [this.homes.floor(x, z, y), this.sights.floor(x, z, y)]) if (b != null && (h == null || b > h)) h = b; return h; };
     }
     this.frames = new Frames(this);
     this.landmarks = new Landmarks(this.world);
@@ -354,6 +360,9 @@ class Game {
     this.kerbside = new Kerbside(this);
     this.accidents = new Accidents(this);
     this.famous = new Famous(this);
+    // the only Volt Rocket in the city stands a street or two from his door
+    this.finds = new Finds(this, [{ kind: 'rocket', x: places.home.x, z: places.home.z, from: 70, to: 190 }]);
+    { const dome = this.sights.sites.find((e) => e.site.id === 'stahlberg')?.site; if (dome) this.finds.add({ kind: 'rocket', x: dome.x, z: dome.z, from: 160, to: 420 }); }     // and one by the stadium in Atlanta
     // the street is already full when he first sees it
     this.fleet.traffic = this.density.driving;
     this.fleet.parked = 0;
@@ -399,6 +408,8 @@ class Game {
   // while the game loads, or it would hold the picture up when it is first met
   #samples() {
     const extra = new THREE.Group(), seen = new Set();
+    extra.add(this.tricks.plumes.sample(this.garage.works.template('rocket').jets));
+    if (this.sights) extra.add(this.sights.samples());
     // street furniture knocked loose is drawn another way from furniture standing
     for (const prop of this.world.props) {
       for (const { mesh } of prop.parts) {
@@ -1371,6 +1382,7 @@ class Game {
     if (!night && !this.ops.field && !this.story.busy) this.routines.update(dt);
     else if (this.routines.all.length) this.routines.clear();
     this.famous.update(dt);
+    this.finds.update(dt);
     for (let i = this.burning.length - 1; i >= 0; i--) {
       const b = this.burning[i];
       b.left -= dt;
@@ -1436,6 +1448,7 @@ class Game {
       this.bridges.update(dt, p.at);
       this.viaducts.update(dt, p.at);
       this.spans.update(dt, p.at, pace.left(2));
+      this.sights.update(dt, p.at, pace.left(2.5));
       this.dressing.update(p.at, pace.left(p.car?.speed > 14 ? 2.5 : 1.6));
       TIDE.value += dt;
       this.frames.update(dt);

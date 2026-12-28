@@ -179,7 +179,7 @@ export class Heights {
       }
       this.list.push(o);
     };
-    const roots = [world.buildings.group, world.venues?.group, boroughs?.group, landmarks?.group, extra];
+    const roots = [world.buildings.group, world.venues?.group, boroughs?.group, landmarks?.group, this.game.sights?.group, extra];
     for (const tile of state?.tiles?.values() || []) roots.push(...tile.meshes);
     for (const root of roots) if (root?.visible && (root.parent === scene || root.parent?.visible)) root.traverseVisible(add);
     this.fresh = true;

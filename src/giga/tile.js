@@ -12,19 +12,21 @@ import { net } from './net.js';
 import { ramps, RAMP, RUN, EASE } from './junctions.js';
 import { Decks, upAt } from './decks.js';
 import { raise } from './viaduct.js';
+import { outside } from './sights.js';
+import { paint, planted } from '../sights/plan.js';
 
 const LOT = 9;             // numbers to a lot (towns.js)
 const GRID = 129, PIECES = 6, CELLS = 8, PIXELS = 256, FAR_PIXELS = 256;
-let land = null, towns = null, decks = null, waiting = null, REAL = new Set(), LINKS = [], SIZE = 1;
+let land = null, towns = null, decks = null, waiting = null, REAL = new Set(), LINKS = [], SIZE = 1, SIGHTS = [];
 
 export const ready = () => (waiting ||= (async () => {
-  const [sheet, up, giga, recipes, real, links, exits] = await Promise.all([...['/freehaven/giga/land.bin', '/freehaven/giga/decks.bin'].map((u) => fetch(u).then((r) => r.arrayBuffer())), ...['/freehaven/giga/giga.json', '/freehaven/recipes/buildings.json', '/freehaven/giga/real.json', '/freehaven/giga/links.json', '/freehaven/giga/exits.json'].map((u) => fetch(u).then((r) => r.json()))]);
+  const [sheet, up, giga, recipes, real, links, exits, sights] = await Promise.all([...['/freehaven/giga/land.bin', '/freehaven/giga/decks.bin'].map((u) => fetch(u).then((r) => r.arrayBuffer())), ...['/freehaven/giga/giga.json', '/freehaven/recipes/buildings.json', '/freehaven/giga/real.json', '/freehaven/giga/links.json', '/freehaven/giga/exits.json', '/freehaven/giga/sights.json'].map((u) => fetch(u).then((r) => r.json()))]);
   giga.roads.push(...links);
   LINKS = links.map(([, , f]) => Array.from({ length: f.length / 2 }, (_, i) => [f[i * 2], f[i * 2 + 1]]));
-  land = new Land(new Int16Array(sheet), giga); decks = new Decks(new Int32Array(up));
+  SIGHTS = sights; land = new Land(new Int16Array(sheet), giga).level(sights); decks = new Decks(new Int32Array(up));
   REAL = new Set(real.map((k) => k.join()));
   SIZE = 2048 * 2.4;
-  towns = new Towns(giga, land, new Library(recipes), (x, z) => REAL.has(`${Math.floor(x / SIZE)},${Math.floor(z / SIZE)}`), exits);
+  towns = new Towns(giga, land, new Library(recipes), (x, z) => REAL.has(`${Math.floor(x / SIZE)},${Math.floor(z / SIZE)}`), exits, sights);
 })());
 export const plan = () => ({ towns, land, decks, links: LINKS });
 
@@ -127,6 +129,9 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
     put([[s.a.x, s.a.z], [s.b.x, s.b.z]], s.width, s.name, s.walk, s.main ? 1 : 0);
     return true;
   });
+  // the grounds of whatever this city is known by
+  const sights = SIGHTS.filter((s) => outside(s, ox, oz) < half * 1.5);
+  for (const s of sights) for (const [x, z, size_] of planted(s)) if (x >= x0 && x < x0 + size && z >= z0 && z < z0 + size) built.trees.push(x, z, size_);
   const paths = net({ towns, roads, streets, over, drops, decks, x0, z0, size, fx, fz });
   const viaducts = raise({ roads, drops, towns, decks, streets, ground: (x, z) => (x >= x0 && x <= x0 + size && z >= z0 && z <= z0 + size ? sample(x - ox, z - oz) : lay(x, z, land.at(x, z, {}))), x0, z0, size, fx, fz });
 
@@ -193,6 +198,7 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
     g.restore();
   }
   for (const t of built.towers) { g.beginPath(); t.ring.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); g.fillStyle = '#6d6a66'; g.fill(); }
+  for (const s of sights) paint(g, s);
   g.lineCap = 'butt'; g.lineJoin = 'round';
   // bare earth under a viaduct, where no rain falls
   for (const [wide, colour] of [[38, 'rgba(118,112,99,.8)'], [30, 'rgba(104,99,90,.9)']]) { g.lineWidth = wide; g.strokeStyle = colour; for (const l of high) { g.beginPath(); l.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); g.stroke(); } }
@@ -230,6 +236,7 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   for (const p of towns.near(x0 + size / 2, z0 + size / 2, size)) if (p.city) { h.beginPath(); h.arc(p.x, p.z, p.core * 1.1, 0, 7); h.fill(); }
   h.beginPath(); for (const t of built.towers) { t.ring.forEach(([x, z], i) => (i ? h.lineTo(x, z) : h.moveTo(x, z))); h.closePath(); } h.fill(); h.strokeStyle = '#000'; h.lineWidth = 14; h.stroke();
   for (const q of built.greens) { h.save(); h.translate(q.x, q.z); h.rotate(q.yaw); h.fillRect(-q.w / 2 - 6, -q.h / 2 - 6, q.w + 12, q.h + 12); h.restore(); }
+  for (const s of sights) { h.save(); h.translate(s.x, s.z); h.rotate(s.turn); h.fillRect(-s.w / 2 - 16, -s.d / 2 - 16, s.w + 32, s.d + 32); h.restore(); }
   for (const q of fields) { h.save(); h.translate(q.x, q.z); h.rotate(q.turn); h.fillRect(-1, q.side > 0 ? q.half + 4 : -q.half - 66, q.l + 2, 62); h.restore(); }
   // an interchange is mown: grass between the ramps, and nothing against the walls
   h.strokeStyle = '#000'; h.lineJoin = 'round'; h.lineWidth = 62; for (const l of high) { h.beginPath(); l.forEach(([x, z], i) => (i ? h.lineTo(x, z) : h.moveTo(x, z))); h.stroke(); }
@@ -300,6 +307,7 @@ async function farther(data, survey) {
   g.setTransform(k, 0, 0, k, -x0 * k, -z0 * k);
   for (const p of towns.near(ox, oz, half * 1.5)) { const wash = g.createRadialGradient(p.x, p.z, 0, p.x, p.z, p.r); wash.addColorStop(0, 'rgba(118,114,108,.85)'); wash.addColorStop(0.6, 'rgba(112,112,100,.6)'); wash.addColorStop(1, 'rgba(110,112,96,0)'); g.fillStyle = wash; g.beginPath(); g.arc(p.x, p.z, p.r, 0, 7); g.fill(); }
   for (const { road, pts } of towns.highways(x0, z0, x0 + size, z0 + size)) { g.beginPath(); pts.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); g.lineWidth = road.kind ? 45 : 90; g.strokeStyle = road.kind ? 'rgba(112,110,104,.7)' : '#77777a'; g.stroke(); }
+  for (const s of SIGHTS) if (outside(s, ox, oz) < half * 1.5) paint(g, s);
   const picture = g.getImageData(0, 0, 512, 512).data, full = Array.from({ length: CELLS * CELLS }, () => new Soup());
   for (const t of towns.built(x0, z0, x0 + size, z0 + size, { towersOnly: true }).towers) {
     if (t.height < 28) continue;

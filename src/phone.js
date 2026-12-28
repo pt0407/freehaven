@@ -19,7 +19,7 @@ const APPS = [
 ];
 // what a new one costs, by what kind of car it is
 const PRICE = { supercar: 240000, 'electric hypercar': 310000, 'grand tourer': 165000, 'sports car': 118000, 'luxury saloon': 280000, 'luxury SUV': 104000, 'classic muscle': 72000, 'classic cruiser': 88000, 'executive saloon': 82000, 'off-roader': 58000, 'electric saloon': 49000, 'muscle car': 46000, roadster: 31000, estate: 47000, 'family SUV': 52000, pickup: 41000, 'compact SUV': 29000, 'people carrier': 34000, 'full-size saloon': 26000, saloon: 24000, hatchback: 19500, 'city car': 14500, 'delivery van': 33000 };
-const priceOf = (kind) => PRICE[MODELS[kind].class] || 25000;
+const priceOf = (kind) => MODELS[kind].price || PRICE[MODELS[kind].class] || 25000;
 const titled = (words) => words.charAt(0) + words.slice(1).toLowerCase();
 const carName = (kind) => { const m = MODELS[FLEET[kind]?.model || kind]; return `${titled(BRANDS[m.brand].name)} ${titled(m.name)}`; };
 // the ones that stay on until turned off

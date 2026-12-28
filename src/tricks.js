@@ -4,18 +4,22 @@
 import { FLEET, MODELS, swingDoor } from './cargen/index.js';
 import { abroad } from './day.js';
 import { Way, safe } from './drivers.js';
+import { Flight, Plumes } from './thrusters.js';
 import { clamp, damp, lerp, pick, wrap } from './util.js';
 
 const $ = (id) => document.getElementById(id);
 const KEYS = ['F', 'X'];
+const HOLD = 0.16;                       // a press longer than this is held, not tapped
 // what each is called on the screen; `key` ones take a key, `hold` while it is down
 export const TRICKS = {
   roof: { name: 'Roof', key: true }, wing: { name: 'Wing', key: true }, sport: { name: 'Sport mode', key: true }, air: { name: 'Ride height', key: true },
   auto: { name: 'Autopilot', key: true }, low: { name: 'Low range', key: true }, tow: { name: 'Tow hook', key: true }, siren: { name: 'Siren', key: true },
   chime: { name: 'Sell ice cream', key: true }, aid: { name: 'First aid', key: true }, nitro: { name: 'Nitrous', key: true, hold: true }, surge: { name: 'Overboost', key: true, hold: true },
-  hop: { name: 'Hydraulics', key: true, hold: true },
-  launch: { name: 'Launch control' }, guard: { name: 'Collision guard' }, armour: { name: 'Armoured' }, tune: { name: 'Musical horn' },
+  hop: { name: 'Hydraulics', key: true, hold: true }, thrust: { name: 'Thrusters', key: true, hold: true }, lift: { name: 'Lift', key: true, hold: true },
+  launch: { name: 'Launch control' }, guard: { name: 'Collision guard' }, armour: { name: 'Armoured' }, tune: { name: 'Musical horn' }, fans: { name: 'Suction fans' },
 };
+// the ones with a key of their own: two of them, whatever else the car has
+export const keyed = (list) => list.filter((t) => TRICKS[t].key).slice(0, KEYS.length);
 const way = new Way(), LOOK = [3, 6.5, 10, 14, 19, 25, 32, 41, 52, 66, 84, 106];
 const modelOf = (car) => MODELS[FLEET[car.kind]?.model || car.kind];
 export const tricksOf = (car) => FLEET[car.kind]?.tricks || modelOf(car).tricks || [];
@@ -34,10 +38,11 @@ export class Tricks {
     this.known = new Set();      // kinds he has been told about
     this.moving = new Set();     // cars with a roof or a wing on the move, or something on the hook
     this.shown = '';
+    this.plumes = new Plumes(game);
   }
 
   // which trick a key works in the car he is in
-  at(key) { return this.car ? tricksOf(this.car).filter((t) => TRICKS[t].key)[KEYS.indexOf(key)] : null; }
+  at(key) { return this.car ? keyed(tricksOf(this.car))[KEYS.indexOf(key)] : null; }
 
   // a car's own state, made when first wanted
   #of(car) {
@@ -75,7 +80,7 @@ export class Tricks {
       else if (this.game.time - s.aid < 90) hud.toast(`Restocking, ${Math.ceil(90 - (this.game.time - s.aid))} s`);
       else if (p.health >= 100 && p.bleeding < 0.05 && p.limp < 0.05 && p.armHurt < 0.05) hud.toast('Nothing to treat');
       else { s.aid = this.game.time; p.health = 100; p.bleeding = p.limp = p.armHurt = 0; sound.ping(); hud.toast('Patched up in the back'); }
-    } else if (id === 'hop') { s.jump = true; }
+    } else if (id === 'hop') { s.jump = true; } else if (id === 'lift') { if (car.flight && !car.flight.hop() && car.flight.gas < 0.06) hud.toast('Bottle empty. It fills on the road'); }
     return true;
   }
 
@@ -111,6 +116,7 @@ export class Tricks {
     this.#ground(car, s, dt, tune, list);
 
     // a shot of gas while it lasts
+    if (list.includes('thrust')) this.#fly(car, s, dt, tune, list);
     const boost = list.includes('nitro') ? 'nitro' : list.includes('surge') ? 'surge' : null;
     s.boosting = false;
     if (boost) {
@@ -177,6 +183,7 @@ export class Tricks {
       was.tune = null;
       was.revs = 0;
       was.blink = 0;
+      was.flight?.rest();
       if (was.trick) { was.trick.auto = false; if (was.trick.siren) this.game.sound.wail(0); was.trick.siren = false; }
     }
     this.car = car || null;
@@ -184,9 +191,10 @@ export class Tricks {
     const list = tricksOf(car);
     if (!list.length || this.known.has(car.kind) || this.game.story.busy) return;
     this.known.add(car.kind);
-    const words = list.filter((t) => TRICKS[t].key).map((t, i) => `${KEYS[i]}  ${TRICKS[t].name}`);
+    const words = keyed(list).map((t, i) => `${KEYS[i]}  ${TRICKS[t].name}`);
+    if (list.includes('lift')) words.push('Hold X to climb', 'In the air: A / D roll, S nose up');
     if (list.includes('launch')) words.push('Space + W  Launch');
-    const own = list.filter((t) => ['guard', 'armour', 'tune'].includes(t)).map((t) => TRICKS[t].name);
+    const own = list.filter((t) => ['guard', 'armour', 'tune', 'fans'].includes(t)).map((t) => TRICKS[t].name);
     this.game.hud.toast(`${modelOf(car).name}: ${[...words, ...own].join('   ')}`);
   }
 
@@ -214,6 +222,24 @@ export class Tricks {
   #smoke(car, n) {
     const s = Math.sin(car.yaw), c = Math.cos(car.yaw), back = -car.wheelbase / 2;
     for (const side of [-1, 1]) this.game.fx.dust(car.pos.x + s * back + c * side * car.halfW * 0.8, car.pos.y + 0.15, car.pos.z + c * back - s * side * car.halfW * 0.8, 0xd6d4d0, n);
+  }
+
+  // the bottle and what is let out of it: thrusters.js
+  #fly(car, s, dt, tune, list) {
+    const f = car.flight ||= new Flight(car), { keys } = this.game, down = (t) => keys.has(this.at('X') === t ? 'KeyX' : 'KeyF');
+    f.want.back = down('thrust');
+    s.press = down('lift') ? (s.press || 0) + dt : 0;
+    // held on the way up from a hop, or caught in mid-air; on the road it is the press that jumps
+    f.want.lift = s.press > HOLD && f.up;
+    s.gas = f.gas;
+    s.boosting = f.show.back > 0;
+    if (s.boosting) tune.top *= 1.25;
+    // the fans under it pull it on to the road, where there is a road to pull on
+    if (list.includes('fans') && !f.up && !s.rough) { tune.side *= 1.35; tune.brake *= 1.25; tune.grip *= 1.08; }
+    if (f.done) {
+      this.game.jobs.pop(120 * f.done, f.done > 1 ? `Barrel roll ×${f.done}` : 'Barrel roll');
+      f.done = 0;
+    }
   }
 
   // the rams under each corner
@@ -626,6 +652,7 @@ export class Tricks {
       const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), blue = modelOf(car).electric;
       if (!blue) for (const side of [-1, 1]) if (Math.random() < dt * 60) g.fx.fire.emit(car.pos.x - fx * (car.halfL + 0.1) + fz * side * car.halfW * 0.5, car.pos.y + 0.32, car.pos.z - fz * (car.halfL + 0.1) - fx * side * car.halfW * 0.5, { vx: car.vel.x * 0.75 - fx * 5, vy: 0.2, vz: car.vel.y * 0.75 - fz * 5, life: 0.13, size: 0.34, grow: -0.8, color: Math.random() < 0.6 ? 0x4a7dff : 0xff9a50, alpha: 0.9 });
     }
+    this.plumes.update(dt, car, car?.type === 'player' ? car.flight : null);
     if (s?.chime) this.#sell(car, s, dt);
     this.#show(car, s);
   }
@@ -665,9 +692,9 @@ export class Tricks {
 
   // the line under his speed
   #show(car, s) {
-    const box = $('trick'), list = car ? tricksOf(car).filter((t) => TRICKS[t].key) : [];
-    const on = (t) => (t === 'roof' ? s?.roofTo : t === 'wing' ? s?.wing > 0.5 : t === 'air' ? s?.level : t === 'low' ? s?.low : t === 'tow' ? car.tow : t === 'nitro' || t === 'surge' ? s?.boosting : t === 'hop' ? s?.held > 0.18 : t === 'aid' ? 0 : s?.[t]);
-    const boost = list.find((t) => t === 'nitro' || t === 'surge');
+    const box = $('trick'), list = car ? keyed(tricksOf(car)) : [];
+    const on = (t) => (t === 'roof' ? s?.roofTo : t === 'wing' ? s?.wing > 0.5 : t === 'air' ? s?.level : t === 'low' ? s?.low : t === 'tow' ? car.tow : t === 'nitro' || t === 'surge' ? s?.boosting : t === 'thrust' ? s?.boosting : t === 'lift' ? car.flight?.up : t === 'hop' ? s?.held > 0.18 : t === 'aid' ? 0 : s?.[t]);
+    const boost = list.find((t) => t === 'nitro' || t === 'surge' || t === 'thrust');
     const html = !list.length || this.game.story.cine || car.type !== 'player' ? '' : list.map((t, i) => `<span class="${on(t) ? 'on' : ''}"><b>${KEYS[i]}</b> ${TRICKS[t].name}</span>`).join('') + (boost ? '<i><u></u></i>' : '');
     if (html !== this.shown) { this.shown = html; box.innerHTML = html; box.hidden = !html; this.bar = box.querySelector('u'); }
     if (this.bar && s) this.bar.style.width = `${Math.round(s.gas * 100)}%`;

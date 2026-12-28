@@ -9,6 +9,7 @@ import { NOSES, TAILS } from './faces.js';
 import { cockpit, engineBay, underbody } from './guts.js';
 // (the sheets arrive with their traced shapes: see models.js)
 import { decals, shadow, uvs, wheel } from './parts.js';
+import { rocketGear } from './rocket.js';
 import { bevelBox, across, curve, LOOK, LOWER, shapeOf, Soup, UPPER } from './shape.js';
 
 const PARTS = ['paint', 'paint2', 'glass', 'detail', 'badge'];
@@ -45,15 +46,17 @@ const flip = (v) => [-v[0], v[1], v[2]];
 const SWEEP = { wedge: [0.34, 0.2], round: [0.28, 0.17], box: [0.14, 0.05] };
 function warp(m, front, back, hood) {
   const half = m.W / 2, L = m.L;
+  // how far back the corners are: a curve, or on a folded body a shallow V and then a cut
+  const swept = m.fold ? (x) => { const u = Math.min(1.08, Math.abs(x) / half); return 0.24 * u + Math.max(0, u - 0.7) * 2.773; } : (x) => Math.min(1.08, Math.abs(x) / half) ** 3;
   const sweep = m.sweep || SWEEP[m.plan || 'round'];
   const ends = [[front, sweep[0], Math.min(0.95, m.front)], [back, sweep[1], Math.min(0.95, L - m.front - m.wheelbase)]].map(([face, bow, span]) => {
-    const line = curve(face.profile), smooth = (x, y) => bow * Math.min(1.08, Math.abs(x) / half) ** 3 - line((y - face.yb) / face.h);
+    const line = curve(face.profile), smooth = (x, y) => bow * swept(x) - line((y - face.yb) / face.h);
     // bent only along the lines of the face's grid, so that all that lies on it fits
     const along = (list, f) => {
       const v = list.map(f);
       return (at) => { if (at <= list[0]) return f(at); for (let i = 1; i < list.length; i++) if (at <= list[i]) return v[i - 1] + (v[i] - v[i - 1]) * (at - list[i - 1]) / (list[i] - list[i - 1]); return f(at); };
     };
-    const across = along(face.columns, (x) => bow * Math.min(1.08, Math.abs(x) / half) ** 3), up = along(face.levels, (y) => line((y - face.yb) / face.h));
+    const across = along(face.columns, (x) => bow * swept(x)), up = along(face.levels, (y) => line((y - face.yb) / face.h));
     const pull = Object.assign((x, y) => across(x) - up(y), { smooth });
     return [face.dir, span, pull, face, bow];
   });
@@ -86,7 +89,7 @@ function warp(m, front, back, hood) {
         const len = Math.hypot(nx, ny, nz) || 1;
         n[i] = nx / len; n[i + 1] = ny / len; n[i + 2] = nz / len;
       }
-      for (const [dir, face, a, b] of round) {
+      if (!m.fold) for (const [dir, face, a, b] of round) {
         if (dir * z0 < L / 2 - 0.09 || y0 < face.yb || y0 > face.ys) continue;
         const near = 1 - Math.max(face.edge(y0) - x0, L / 2 - dir * z0) / 0.08, s = Math.sign(p[i]);
         if (near <= 0 || (n[i] * s * a + n[i + 2] * dir * b) < 0.5) continue;
@@ -116,6 +119,7 @@ function stations(shape, far, lite) {
   if (g.panelFrom) add(z(g.panelFrom));
   if (g.end) add(z(g.end));
   for (const p of pillars(shape)) { add(p[0]); add(p[1]); }
+  if (m.fold) for (const [s] of [...m.deck, ...m.fold.crease, ...m.fold.spine, ...g.line]) add(z(s));
   return [...list].sort((a, b) => b - a);
 }
 
@@ -128,7 +132,8 @@ function pillars(shape) {
     for (let v = z(g.header) - g.every; v > z(g.rear); v -= g.every) out.push([v - 0.05, v + 0.05, 'gloss']);
     return out;
   }
-  post(m.doors[1], 0.1, 'gloss');
+  post(m.doors[1], m.fold ? 0.03 : 0.1, 'gloss');
+  if (m.fold) return out;                                  // its panes come to a point of their own
   if (m.doors[2]) post(m.doors[2] + 0.012, 0.09, 'gloss');
   if (g.panelFrom) out.push([z(g.tail), z(g.panelFrom), 'paint']);
   else if (g.end && !m.bed) out.push([z(g.tail), z(g.end), 'paint']);
@@ -142,9 +147,11 @@ function pillars(shape) {
 
 // run over a lofted half surface, handing each little face to `each`
 function loft(profile, strips, list, res, each) {
-  const rings = list.map(profile);
-  for (const [a, b, name] of strips) {
-    const per = res[name === 'top' && strips === UPPER ? 'roof' : name];
+  const rings = list.map(profile), above = strips === UPPER;
+  // a folded body is hard at every line and not only between its strips
+  const pieces = rings[0].fold ? strips.flatMap(([a, b, name]) => Array.from({ length: b - a }, (_, k) => [a + k, a + k + 1, name])) : strips;
+  for (const [a, b, name] of pieces) {
+    const per = res[name === 'top' && above ? 'roof' : name];
     const cols = (b - a) * per;
     const P = list.map((z, i) => Array.from({ length: cols + 1 }, (_, j) => [...across(rings[i], strips, j === cols ? b : a + j / per), z]));
     // the normal at each corner, not reaching across the steps at the arches
@@ -185,7 +192,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   const g = m.glass;
   const out = bag();
   const list = stations(shape, far, lite);
-  const res = far ? RES_FAR : lite ? RES_LITE : RES_NEAR;
+  const res = far ? RES_FAR : { ...(lite ? RES_LITE : RES_NEAR), ...(m.fold ? { rocker: 1, side: 1, shoulder: 1, window: 1, rail: 1 } : {}) };
   const posts = pillars(shape);
   const police = livery === 'police';
 
@@ -205,10 +212,10 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
     for (const side of [1, -1]) {
       // the floor and sill stay with the car when its doors go
       const fixed = face.strip === 'under' || face.strip === 'rocker';
-      const to = out[face.strip === 'top' && hasHood && inside(face.z, hood) ? 'hood' : fixed ? 'body' : groupOf(face.z, side)];
+      const to = out[face.strip === 'top' && hasHood && inside(face.z, hood) && !(m.fold && face.t < 10) ? 'hood' : fixed ? 'body' : groupOf(face.z, side)];
       let part = 'detail', finish = LOOK.well;
       if (face.strip === 'rocker') finish = m.sill === 'carbon' ? LOOK.carbon : LOOK.plastic;
-      if (face.strip === 'rocker' && !m.cladding && shape.arch(face.z) != null) { part = paintAt(face.z); finish = PAINT; }
+      if (face.strip === 'rocker' && !m.cladding && shape.arch(face.z) != null && !(m.fold && face.p[0][1] < shape.dark(s(face.z)))) { part = paintAt(face.z); finish = PAINT; }
       else if (face.strip !== 'under' && face.strip !== 'rocker') {
         if (face.strip === 'top' && (inside(face.z, cabin) || inside(face.z, bed))) continue;
         if (m.cladding && face.t < 4.7) finish = LOOK.plastic;
@@ -221,7 +228,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   });
 
   // ---- the glasshouse ----
-  const glassFinish = LOOK.gloss, cloth = [new THREE.Color(m.soft ?? 0), [0.93, 0]];
+  const glassFinish = m.gold && !far ? LOOK.gold : LOOK.gloss, cloth = [new THREE.Color(m.soft ?? 0), [0.93, 0]];
   loft(upper, UPPER, list, res, (face) => {
     const zz = face.z, t = s(zz);
     if (t < g.cowl || t > g.tail) return;
@@ -238,7 +245,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
         if (g.cover && t > g.rear + 0.004) { part = 'detail'; finish = face.t > 3.9 && Math.floor(t * L / 0.09) % 2 ? LOOK.groove : LOOK.gloss; }
         else if (t < g.header - 0.004 || (t > g.rear + 0.004 && !m.barn)) { part = 'glass'; finish = glassFinish; }
         else if (g.roof || (m.sunroof && face.t > 3.12 && t > g.header + 0.035 && t < (g.header + g.rear) / 2 + 0.05)) { part = 'detail'; finish = LOOK.gloss; }
-        if (part === 'glass' && t < g.header) finish = LOOK.screen;
+        if (part === 'glass' && t < g.header) finish = m.gold && !far ? LOOK.goldScreen : LOOK.screen;
       }
       if (folds && !(part === 'glass' && face.strip === 'top' && face.t > 3.35 && t > g.rear + 0.012 && t < g.tail - 0.02)) { part = 'detail'; finish = cloth; }
       // far off, glass is only a dark shine
@@ -366,7 +373,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
 
   // mirrors: a shaped housing on an arm from the door
   const mirrorZ = z(g.cowl) - 0.17;
-  both((side) => {
+  if (m.mirrors !== 'none') both((side) => {
     const to = out[side > 0 ? 'door' : 'door1'];
     const [bx, by] = lower(mirrorZ)[9];
     const big = m.mirrors === 'tall' ? 1.7 : 1, x = side * (bx + 0.17), y = by + 0.1 * big;
@@ -407,7 +414,12 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
       });
       // a broad black surround, or just the rolled edge of the wing
       if (m.cladding) moulding(out[groupOf(zc, side)].detail, points, 0.038, LOOK.plastic);
-      else if (!far) moulding(out[groupOf(zc, side)].paint, points, 0.011, PAINT);
+      else if (!far && m.fold) {                           // the ends of it dark, where the band is
+        const k = points.findIndex((p) => p[1] > shape.dark(s(p[2]))), e = points.length - 1 - [...points].reverse().findIndex((p) => p[1] > shape.dark(s(p[2]))), to = out[groupOf(zc, side)];
+        moulding(to.paint, points.slice(k, e + 1), 0.009, PAINT);
+        moulding(to.detail, points.slice(0, k + 1), 0.009, LOOK.carbon);
+        moulding(to.detail, points.slice(e), 0.009, LOOK.carbon);
+      } else if (!far) moulding(out[groupOf(zc, side)].paint, points, 0.011, PAINT);
     }
   });
 
@@ -416,22 +428,23 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
     const trim = m.chromeBelt ? LOOK.chrome : LOOK.gloss;
     const glassEnd = z(Math.min(g.panelFrom || g.end || g.tail - 0.015, g.tail - 0.01));
     const glassStart = z(g.cowl) - 0.06;
+    const slim = m.fold ? 0.4 : 1;
     const side3 = (index) => (zz, side) => { const p = upper(zz)[index]; return [side * (p[0] + 0.004), p[1], zz]; };
     both((side) => {
-      run(glassStart, glassEnd, side3(0), 0.011, trim, side);
-      run(m.soft != null ? z(g.header) : z(g.cowl + 0.03), glassEnd, side3(2), 0.012, m.soft != null ? cloth : trim, side, m.soft != null ? 'roof' : null);
+      run(glassStart, glassEnd, side3(0), 0.011 * slim, trim, side);
+      run(m.soft != null ? z(g.header) : z(g.cowl + 0.03), glassEnd, side3(2), 0.012 * slim, m.soft != null ? cloth : trim, side, m.soft != null ? 'roof' : null);
       // the edge of the windscreen up the front pillar
-      run(z(g.cowl) - 0.01, z(g.header), side3(3), m.soft != null ? 0.019 : 0.012, m.classic && m.soft != null ? LOOK.chrome : LOOK.gloss, side);
+      run(z(g.cowl) - 0.01, z(g.header), side3(3), m.soft != null ? 0.019 : 0.012 * slim, m.classic && m.soft != null ? LOOK.chrome : LOOK.gloss, side);
       if (m.soft != null) run(z(g.cowl) - 0.04, z(g.header), side3(2), 0.016, m.classic ? LOOK.chrome : LOOK.gloss, side, 'body');
     });
-    for (const [t, radius] of [[g.header, m.soft != null ? 0.024 : 0.012], [g.rear, 0.012], [g.cowl + 0.004, 0.02]]) {
+    for (const [t, radius] of [[g.header, m.soft != null ? 0.024 : 0.012], [g.rear, 0.012], [g.cowl + 0.004, 0.02]].map(([t, w]) => [t, w * slim])) {
       if (g.every && t !== g.header) continue;
       const half = upper(z(t)).slice(3);
       const line = [...half.slice().reverse().map((p) => [p[0], p[1] + 0.003, z(t)]), ...half.slice(0, -1).map((p) => [-p[0], p[1] + 0.003, z(t)])].reverse();
       moulding(m.soft != null && t === g.rear ? out.roof.detail : D, line.filter((p, i) => !i || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 0.02), radius, LOOK.gloss);
     }
     // wipers
-    if (!g.every) {
+    if (!g.every && !m.fold) {
       const zz = z(g.cowl + 0.012), base = upper(zz);
       for (const [x, lean] of [[0.34, 0.09], [-0.12, 0.09]]) box(D, 0.55, 0.012, 0.022, LOOK.plastic, x, base[5][1] + 0.014 - Math.abs(x) * 0.03, zz - 0.02, 0.004, [0, lean, 0]);
     }
@@ -448,7 +461,8 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
         const to = out[i === 0 ? (side > 0 ? 'door' : 'door1') : i === 1 ? (side > 0 ? 'door2' : 'door3') : 'body'];
         patch(to.detail, edge[i], edge[i + 1], () => 4.08, () => 4.16, side, gap, { lift: 0.0035, nz: 8, nt: 1 });
         const hz = edge[i + 1] + 0.2;
-        if (m.flush) patch(to.detail, hz + 0.1, hz - 0.1, () => 7.08, () => 7.32, side, LOOK.alloy, { lift: 0.004, nz: 4, nt: 1 });
+        if (m.fold) patch(to.detail, hz - 0.02, hz - 0.18, () => 7.3, () => 7.42, side, gap, { lift: 0.002, nz: 2, nt: 1 });
+        else if (m.flush) patch(to.detail, hz + 0.1, hz - 0.1, () => 7.08, () => 7.32, side, LOOK.alloy, { lift: 0.004, nz: 4, nt: 1 });
         else if (!(m.slides && i === 1)) {
           patch(to.detail, hz + 0.05, hz - 0.07, () => 6.96, () => 7.5, side, LOOK.gloss, { lift: 0.0025, nz: 3, nt: 2 });
           for (const [d, wide, look] of [[0, 0.17, m.chromeBelt ? LOOK.chrome : PAINT]]) { const at = skin(hz + d, 7.24, 0.02, side); box(look === PAINT ? to.paint : to.detail, 0.022, 0.026, wide, look, at.p[0], at.p[1], at.p[2], 0.01); }
@@ -476,9 +490,9 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
         }
         if (livery === 'taxi') patch(to.badge, edge[i] - 0.01, edge[i + 1] + 0.01, () => 6.05, () => 6.45, side, PAINT, { lift: 0.006, nz: 8, nt: 2, decal: 'checks' });
       }
-      patch(out.body.detail, z(0.035), z(g.cowl), () => 8.96, () => 9.04, side, gap, { lift: 0.0035, nz: 14, nt: 1 });
+      patch(out.body.detail, z(0.035), z(g.cowl), () => (m.fold ? 9.97 : 8.96), () => (m.fold ? 10.02 : 9.04), side, gap, { lift: 0.0035, nz: 14, nt: 1 });
       if (g.tail < 0.93 && !m.bed) patch(out.body.detail, z(g.tail), z(0.975), () => 8.96, () => 9.04, side, gap, { lift: 0.0035, nz: 8, nt: 1 });
-      if (hasHood) patch(out.body.detail, hood[1] + 0.004, hood[1] - 0.004, () => 9, () => 11, side, gap, { lift: 0.003, nz: 1, nt: 8 });
+      if (hasHood) patch(out.body.detail, hood[1] + 0.004, hood[1] - 0.004, () => (m.fold ? 10 : 9), () => 11, side, gap, { lift: 0.003, nz: 1, nt: 8 });
     });
   }
 
@@ -486,7 +500,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   function sides() {
     const amber = z(0) - 0.32, red = z(1) + 0.3;
     both((side) => {
-      if (!m.classic) {
+      if (!m.classic && !m.fold) {
         patch(D, Math.min(amber, zF + Ra + 0.16), Math.min(amber, zF + Ra + 0.16) - 0.09, () => 5.96, () => 6.1, side, LOOK.amber, { lift: 0.005, nz: 2, nt: 1 });
         patch(D, Math.max(red, zR - Ra - 0.08), Math.max(red, zR - Ra - 0.08) - 0.1, () => 5.66, () => 5.8, side, LOOK.reflector, { lift: 0.005, nz: 2, nt: 1 });
       }
@@ -505,7 +519,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
       }
     });
     // the filler cap, on the right
-    if (!m.electric || true) {
+    if (!m.fold) {
       const a = zR + 0.12, b = zR - 0.06, lo = () => 7.5, hi = () => 8.35, k = 0.05, o = { lift: 0.003, nz: 3, nt: 1 };
       if (skin(a, 7.5, 0, 1).p[1] > r * 2 + 0.05) { patch(D, a, b, lo, () => 7.5 + k, -1, LOOK.groove, o); patch(D, a, b, () => 8.35 - k, hi, -1, LOOK.groove, o); patch(D, a, a - 0.006, lo, hi, -1, LOOK.groove, { ...o, nz: 1, nt: 3 }); patch(D, b + 0.006, b, lo, hi, -1, LOOK.groove, { ...o, nz: 1, nt: 3 }); }
     }
@@ -566,7 +580,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
       const zz = z(g.rear) + (g.tail - g.rear < 0.08 ? 0.2 : 0.12), y = upper(zz)[5][1] - 0.004, w = 0.028, tip = [0, y + 0.062, zz - 0.075], base = [[w, y, zz - 0.09], [0, y, zz + 0.1], [-w, y, zz - 0.09]], P = out.body.paint;
       for (let i = 0; i < 3; i++) { const a = base[i], b = base[(i + 1) % 3], nx = i === 0 ? 0.93 : i === 1 ? -0.93 : 0, n = i === 2 ? [0, 0.1, -1] : [nx, 0.34, 0.12]; P.tri(a, b, tip, n, n, n, PAINT[0], PAINT[1]); }
     }
-    if (!m.classic && !g.every && !m.bed && !m.barn && m.soft == null) { const zz = z(g.rear) - 0.05, y = upper(zz)[5][1]; box(D, 0.3, 0.018, 0.02, LOOK.tail, 0, y - 0.035, zz, 0.005); }
+    if (!m.classic && !g.every && !m.bed && !m.barn && m.soft == null && !m.fold) { const zz = z(g.rear) - 0.05, y = upper(zz)[5][1]; box(D, 0.3, 0.018, 0.02, LOOK.tail, 0, y - 0.035, zz, 0.005); }
     if (m.wiper) { const t = (g.rear + g.tail) / 2 + 0.01, zz = z(t), a = upper(z(g.tail - 0.012)), b = upper(zz); moulding(D, [[0, a[5][1] + 0.02, z(g.tail - 0.012)], [0.16, (a[5][1] + b[5][1]) / 2 + 0.015, (z(g.tail - 0.012) + zz) / 2 - 0.01], [0.32, b[5][1] - 0.02, zz - 0.012]], 0.007, LOOK.plastic); }
     if (m.scoop) { const y = lower(z(0.24))[11][1], w = 0.5; box(out[hasHood ? 'hood' : 'body'].paint, w, 0.06, 0.62, PAINT, 0, y + 0.03, z(0.24), 0.028, [0.03, 0, 0]); box(out[hasHood ? 'hood' : 'body'].detail, w * 0.86, 0.036, 0.02, LOOK.well, 0, y + 0.034, z(0.24) + 0.31, 0.006); }
   }
@@ -602,7 +616,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
     }
     box(D, wx * 2, 0.17, 0.42, LOOK.plastic, 0, eye[1] - 0.12, z(g.cowl) - 0.2, 0.07);
     box(D, 0.34, 0.14, 0.03, LOOK.gloss, 0, eye[1] - 0.03, z(g.cowl) - 0.4, 0.01);
-    D.add(new THREE.TorusGeometry(0.17, 0.022, lite ? 4 : 8, lite ? 14 : 24), LOOK.leather, wheelAt, [-0.35, 0, 0]);
+    if (!m.yoke) D.add(new THREE.TorusGeometry(0.17, 0.022, lite ? 4 : 8, lite ? 14 : 24), LOOK.leather, wheelAt, [-0.35, 0, 0]);
     const seat = (x, zz, w = 0.5) => {
       const top = Math.min(eye[1] + 0.17, H - 0.19);
       box(D, w, 0.14, 0.5, LOOK.leather, x, floorY + 0.2, zz, 0.05);
@@ -616,7 +630,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
       }
     };
     seat(seatX, seatZ);
-    seat(-seatX, seatZ);
+    if (!m.rocket) seat(-seatX, seatZ);
     if (g.every) for (let v = seatZ - 1.1; v > cabin[0] + 0.5; v -= 0.85) for (const x of [-0.78, 0.78]) seat(x, v, 0.8);
     else if (m.doors[2]) seat(0, Math.max(seatZ - 0.95, cabin[0] + 0.45), wx * 1.85);
     if (m.soft != null) {
@@ -715,8 +729,11 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   }
   extras.taxi_sign = sign;
 
+  // what a car with thrusters carries
+  const gear = m.rocket && rocketGear({ m, shape, soup: D, out, extras, extra, box, both, skin, patch, moulding, far, lite, front: F, back: B, seat: { x: -seatX, z: seatZ, floor: floorY, wheel: wheelAt }, cabin });
+
   // ---- wheels ----
-  const trackX = W / 2 - m.tyre / 2 - 0.012;
+  const trackX = W / 2 - m.tyre / 2 - (m.inset || 0.012);
   const wheels = [['FL', trackX, zF], ['FR', -trackX, zF], ['RL', trackX, zR], ['RR', -trackX, zR]].map(([name, x, zz]) => ({ name, x, y: r, z: zz }));
   const rolling = wheel(r, m.tyre, m.rim, far, lite, m.whitewall);
   if (far) for (const w of wheels) append(D, rolling, [w.x, w.y, w.z], w.x < 0);
@@ -740,6 +757,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   const bend = warp(m, front, back, hasHood ? hood : null);
   for (const group of [...Object.values(out), ...Object.values(extras)]) for (const soup of Object.values(group)) bend(soup);
   bend(bay);
+  const jets = gear?.fit(bend);
   const make = (soup, offset, part = 'detail') => (soup.empty ? null : soup.geometry(offset, part));
 
   if (far) {
@@ -813,7 +831,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   for (const set of Object.values(extras)) for (const [key, soup] of Object.entries(set)) set[key] = make(soup, undefined, key);
   return {
     id, closed, body, leaves, seats, wheels, extras, wheel: rolling.geometry(), driver: driver(LOOK.shirt),
-    scissor: !!m.scissor, slides: m.slides && rearDoor ? rearDoor[0] - rearDoor[1] : 0,
+    jets, scissor: !!m.scissor, slides: m.slides && rearDoor ? rearDoor[0] - rearDoor[1] : 0,
     shadow: shadow(L, W, zF, zR, track), sheet: decals(m, BRANDS[m.brand], livery),
     halfW: W / 2 - 0.02, halfL: L / 2, height: H, zF, zR, r, track,
     door: { x: W / 2, z: (door[0] + door[1]) / 2, rearZ: rearDoor && (rearDoor[0] + rearDoor[1]) / 2 },

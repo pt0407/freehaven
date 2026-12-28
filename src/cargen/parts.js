@@ -47,7 +47,7 @@ function spoke(soup, angle, r0, r1, w0, w1, x0, x1, finish, twist = 0) {
 }
 
 // how much of the wheel is metal: low tyres on fast cars, tall ones on trucks
-const RIM_SHARE = { star: 0.73, twin: 0.75, multi: 0.72, muscle: 0.68, aero: 0.73, steel: 0.63, ten: 0.74, mesh: 0.75, five: 0.72, blade: 0.77, truck: 0.62, cap: 0.6 };
+const RIM_SHARE = { star: 0.73, twin: 0.75, multi: 0.72, muscle: 0.68, aero: 0.73, steel: 0.63, ten: 0.74, mesh: 0.75, five: 0.72, blade: 0.77, truck: 0.62, cap: 0.6, disc: 0.79 };
 export const rimRadius = (r, style) => r * RIM_SHARE[style];
 
 // a wheel with its axle along x and its outer face toward +x
@@ -68,17 +68,18 @@ export function wheel(r, w, style, far = false, lite = false, white = false) {
   if (white) lathe(soup, far ? [[h + 0.004, r * 0.9], [h + 0.004, R]] : [[h * 1.0 + 0.004, r * 0.93], [h * 1.075 + 0.003, wall + (r - R) * 0.08], [h * 1.035 + 0.003, wall - (r - R) * 0.12]], seg, LOOK.white);
   if (far) {
     // a dish, and the spokes flat across it
-    const solid = style === 'steel' || style === 'cap' || style === 'aero';
-    lathe(soup, [[h - 0.02, R * 0.96], [h - 0.005, R * 0.45], [h, 0]], seg, style === 'steel' ? LOOK.rimSteel : solid ? LOOK.rim : LOOK.well);
+    const solid = style === 'steel' || style === 'cap' || style === 'aero' || style === 'disc';
+    lathe(soup, [[h - 0.02, R * 0.96], [h - 0.005, R * 0.45], [h, 0]], seg, style === 'steel' ? LOOK.rimSteel : style === 'disc' ? LOOK.rimDark : solid ? LOOK.rim : LOOK.well);
     if (!solid) for (let k = 0; k < 5; k++) {
       const a = k / 5 * TAU, c = Math.cos(a), s = Math.sin(a), at = (d, w) => [h + 0.006, c * d - s * w, s * d + c * w];
       soup.quad(at(0, -R * 0.13), at(R * 0.95, -R * 0.15), at(R * 0.95, R * 0.15), at(0, R * 0.13), [1, 0, 0], style === 'muscle' || style === 'blade' || style === 'truck' ? LOOK.rimDark : LOOK.rim);
     }
     return soup;
   }
-  const rim = style === 'muscle' || style === 'blade' || style === 'truck' ? LOOK.rimDark : style === 'steel' ? LOOK.rimSteel : LOOK.rim;
+  const rim = style === 'muscle' || style === 'blade' || style === 'truck' || style === 'disc' ? LOOK.rimDark : style === 'steel' ? LOOK.rimSteel : LOOK.rim;
   lathe(soup, [[h - 0.03, R], [-h, R]], seg, LOOK.darkAlloy);                                  // the barrel, seen from inside
-  lathe(soup, [[h - 0.035, R], [h + 0.004, R * 1.005], [h + 0.008, R * 0.955], [h - 0.006, R * 0.94], [h - 0.035, R * 0.9]], seg, style === 'muscle' ? LOOK.chrome : rim);
+  if (style === 'disc') lathe(soup, [[h - 0.035, R], [h + 0.003, R * 1.004], [h + 0.003, R * 0.986], [h - 0.026, R * 0.98]], seg, rim);
+  else lathe(soup, [[h - 0.035, R], [h + 0.004, R * 1.005], [h + 0.008, R * 0.955], [h - 0.006, R * 0.94], [h - 0.035, R * 0.9]], seg, style === 'muscle' ? LOOK.chrome : rim);
   // a drilled brake disc and its hat behind the spokes
   lathe(soup, [[h - 0.105, R * 0.84], [h - 0.105, R * 0.4], [h - 0.085, R * 0.36], [h - 0.085, 0]], seg, LOOK.steel);
   const holes = lite ? 0 : 18;
@@ -108,6 +109,14 @@ export function wheel(r, w, style, far = false, lite = false, white = false) {
   if (style === 'aero') {
     lathe(soup, [[h - 0.03, R * 0.93], [h - 0.004, R * 0.5], [h + 0.002, 0]], seg, LOOK.darkAlloy);
     for (let k = 0; k < 7; k++) spoke(soup, k / 7 * TAU, R * 0.28, R * 0.9, R * 0.1, R * 0.34, h + 0.008, h - 0.012, rim, 0.3);
+  }
+  if (style === 'disc') {
+    // a flat cover with a deep eye in the middle, and a ring of brass ticks round its edge
+    lathe(soup, [[h - 0.03, R * 0.915], [h - 0.006, R * 0.9], [h - 0.002, R * 0.86], [h + 0.003, R * 0.3], [h - 0.004, R * 0.255], [h - 0.05, R * 0.13], [h - 0.05, 0]], seg, [new THREE.Color(0x1b1c1f), [0.52, 0.45, 5]]);
+    lathe(soup, [[h - 0.024, R * 0.985], [h - 0.024, R * 0.915]], seg, LOOK.groove);
+    for (let k = 0; k < 12; k++) spoke(soup, (k + 0.5) / 12 * TAU, R * 0.918, R * 0.962, R * 0.04, R * 0.04, h - 0.006, h + 0.001, LOOK.brass);
+    for (let k = 0; k < 12; k++) for (const e of [-1, 1]) spoke(soup, (k + 0.5) / 12 * TAU + e * 0.075, R * 0.942, R * 0.96, R * 0.07, R * 0.07, h - 0.008, h - 0.002, LOOK.brass);
+    return soup;
   }
   if (style === 'steel') {
     lathe(soup, [[h - 0.03, R * 0.93], [h - 0.004, R * 0.7], [h - 0.028, R * 0.42], [h - 0.006, R * 0.3]], seg, rim);

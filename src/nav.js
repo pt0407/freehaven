@@ -96,7 +96,7 @@ export class Nav {
       const mid = pts.length > 2 ? pts[pts.length >> 1] : [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
       if (Math.max(Math.abs(mid[0]), Math.abs(mid[1])) < 730 * WIDE && this.around(mid[0], mid[1], 4 * WIDE).some((e) => e.fixed)) continue;
       // an end may belong to a corner that it does not quite reach (giga/net.js)
-      const e = this.#add({ pts, a: this.#join(...(more?.a || pts[0])), b: this.#join(...(more?.b || pts[pts.length - 1])), width, name, pace: more?.pace, quick: more?.quick, air: more?.air, ramp: more?.ramp, loose: !!(more?.a || more?.b),
+      const e = this.#add({ pts, a: this.#join(...(more?.a || pts[0])), b: this.#join(...(more?.b || pts[pts.length - 1])), width, name, pace: more?.pace, quick: more?.quick, air: more?.air, ramp: more?.ramp, up: more?.up, loose: !!(more?.a || more?.b),
         oneway: !!oneway, drive: !!drive, parking: width >= 9 && walk !== 0 && !fast(name) ? 1 : 0, fast: fast(name), travel: 1, walk: drive ? width / 2 + (walk ? Math.min(1.7, walk * 0.55) : 1.7) : 0.5 });
       if (e && walk != null) e.open = !walk;      // no pavement, no kerb
       if (e) added.push(e);

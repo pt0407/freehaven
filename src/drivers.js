@@ -389,7 +389,7 @@ export class Drivers {
     car.vel.set((nx - car.pos.x) / dt, (nz - car.pos.z) / dt);
     car.pos.x = nx;
     car.pos.z = nz;
-    car.pos.y = world.floorAt(nx, nz, car.edge.air ? 1e4 : car.pos.y);
+    car.pos.y = (car.edge.air ? world.along?.(nx, nz, Math.sin(car.yaw), Math.cos(car.yaw)) : null) ?? world.floorAt(nx, nz, car.edge.air ? 1e4 : car.pos.y);
     // it points where it is going, leaning into a change of lane
     const drift = dt > 0 && car.round == null ? clamp((car.slide - was) / dt, -2, 2) : 0, pace = Math.max(car.pace, 0.6);
     const face = Math.atan2(p.fx * pace - p.fz * drift, p.fz * pace + p.fx * drift);

@@ -84,6 +84,27 @@ export class Sound {
     low.frequency.setTargetAtTime(160 + 620 * level + 220 * quick, t, 0.15);
   }
 
+  // air let out of a nozzle: all breath, with a roar under it when it is the big ones
+  hiss(level, roar = 0) {
+    if (!this.ctx || this.muted || !this.noise) return;
+    if (!this.air) {
+      if (level < 0.01) return;
+      const ctx = this.ctx, src = ctx.createBufferSource(), high = ctx.createBiquadFilter(), low = ctx.createBiquadFilter(), gain = ctx.createGain(), deep = ctx.createGain();
+      src.buffer = this.noise; src.loop = true;
+      high.type = 'bandpass'; high.frequency.value = 3200; high.Q.value = 0.5;
+      low.type = 'lowpass'; low.frequency.value = 420;
+      gain.gain.value = deep.gain.value = 0;
+      src.connect(high).connect(gain).connect(this.out);
+      src.connect(low).connect(deep).connect(this.out);
+      src.start();
+      this.air = { high, gain, deep };
+    }
+    const t = this.ctx.currentTime, { high, gain, deep } = this.air;
+    gain.gain.setTargetAtTime(level * 0.5, t, 0.04);
+    deep.gain.setTargetAtTime(roar * 1.2, t, 0.06);
+    high.frequency.setTargetAtTime(2400 + 1500 * level, t, 0.05);
+  }
+
   wail(level) { if (!this.muted) this.siren?.gain.setTargetAtTime(level * 0.09, this.ctx.currentTime, 0.2); }
 
   sample(buffer, volume, rate = 1) {

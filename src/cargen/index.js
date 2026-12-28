@@ -130,9 +130,11 @@ function glassMaterial(tint) {
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 surf;\nvarying float vKind;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = surf.z * 10.0;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vKind;')
       .replace('#include <color_fragment>', `#include <color_fragment>
-if (vKind > 8.5) diffuseColor.a *= 0.6;                                     // the windscreen
+if (vKind > 4.5 && vKind < 6.5) diffuseColor = vec4(0.62, 0.4, 0.15, min(0.94, diffuseColor.a * (vKind > 5.5 ? 0.72 : 1.12)));   // filmed with gold
+else if (vKind > 8.5) diffuseColor.a *= 0.6;                                     // the windscreen
 else if (vKind > 7.5) diffuseColor = vec4(0.32, 0.006, 0.01, 0.5);
 else if (vKind > 6.5) diffuseColor = vec4(0.62, 0.68, 0.74, 0.07);`)
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vKind > 4.5 && vKind < 6.5 ? 0.97 : metalness;')
       .replace('#include <opaque_fragment>', 'diffuseColor.a = clamp(max(diffuseColor.a, dot(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(0.34))), 0.0, 1.0);\n#include <opaque_fragment>');
   };
   material.customProgramCacheKey = () => 'carglass';

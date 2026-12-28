@@ -21,6 +21,7 @@ const SOFT = new Set(['picket', 'plankfence', 'chainlink', 'railfence', 'wirefen
   'wirebasket', 'aboard', 'cafeset', 'milkcrates', 'bales', 'fruitstall', 'flowerstall', 'planterbox', 'bicycle', 'ebike', 'moped', 'handtruck', 'delivery', 'shopping', 'parksign', 'parkmeter', 'letterbox', 'relaybox', 'firebox', 'payphone', 'busstop', 'foodcart', 'steamstack', 'rocker', 'porchswing', 'headstone', 'plaque', 'churchsign', 'peachstand', 'crabtraps', 'smoker', 'bikehoop', 'hirescooter', 'hirebike', 'skateboard']);
 // what stands on a post stops him at the post, this far round it; under these he walks
 const POST = { roadlamp: 0.16, crooklamp: 0.24, parksign: 0.06, busstop: 0.07, stopsign: 0.12, streetname: 0.12, lamppost: 0.16, lightmast: 0.35, flagpole: 0.12, hoop: 0.15, milemarker: 0.08, billboard: 0.6, windpump: 1.1, watertower: 2.6, turbine: 2.1 };
+const HIGH = { lightmast: 11.5, overhead: 9, roadlamp: 8.9, crooklamp: 7.1, lamppost: 5, flagpole: 9, utilitypole: 11, billboard: 14, watertower: 30, windpump: 12, turbine: 90, palm: 12 };        // metres
 const UNDER = new Set(['pergola', 'lagoon', 'shelter', 'shedbay']);
 // Georgia's working water: the container port, and where the shrimpers tie up
 const QUAYS = { Savannah: { crane: true, many: 9, gap: 97, from: 1900 }, Brunswick: { many: 9, gap: 34 }, Darien: { many: 8, gap: 26 }, 'Tybee Island': { many: 4, gap: 40 }, 'St. Marys': { many: 6, gap: 30 }, 'St. Simons': { many: 3, gap: 40 }, 'Richmond Hill': { many: 2, gap: 40 } };
@@ -202,6 +203,8 @@ export class Places {
     const { state, boroughs } = this.game;
     if (!road && boroughs.surfaceAt(x, z)) return null;
     const ground = y ?? state.height(x, z); if (ground == null || (y == null && state.water(x, z))) return null;
+    // nothing taller than the room there is under an interstate: its top would stand in the road above
+    const high = HIGH[kind]; if (high && this.game.viaducts?.over(x, z, ground + up, high * k + 1.6)) return null;
     const n = seed ?? this.seed(kind, few), key = Shelf.key(kind, n, words);
     this.using.set(key, (this.using.get(key) || 0) + 1);
     const t = this.shelf.add(kind, n, x, ground + up - sink + (road && !flat ? boroughs.lift(x, z) : 0), z, yaw, { k, wide, words });

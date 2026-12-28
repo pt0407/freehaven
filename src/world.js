@@ -222,7 +222,9 @@ export class World {
   // the floor a car or a person stands on, ramps included
   // `y` is where whoever asks is standing: up on the railway or a stair, that is
   // the floor for them. Without it, the floor is the ground
-  floorAt(x, z, y = null) {
+  // `own` is the height of someone who walks the streets: an interstate over his head
+  // is no floor of his, even with the player up on it
+  floorAt(x, z, y = null, own = null) {
     let h = this.heightAt(x, z);
     for (const r of this.ramps) {
       const dx = x - r.x, dz = z - r.z;
@@ -233,7 +235,7 @@ export class World {
     const up = y != null && this.upper ? this.upper(x, z, y) : null;
     if (up != null && up > h) h = up;
     // the bridges out in the country (giga/bridges.js): on one or under it
-    const deck = this.bridge ? this.bridge(x, z, y) : null;
+    const deck = this.bridge ? this.bridge(x, z, y, own) : null;
     if (deck != null && deck > h) h = deck;
     return h;
   }

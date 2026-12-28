@@ -717,7 +717,7 @@ export class Ped {
     } else {
       this.person.move(0);
     }
-    this.pos.y += (world.floorAt(this.pos.x, this.pos.z, this.up ? this.pos.y : null) - this.pos.y) * damp(18, dt);
+    this.pos.y += (world.floorAt(this.pos.x, this.pos.z, this.up ? this.pos.y : null, this.pos.y) - this.pos.y) * damp(18, dt);
     return far;
   }
 }
@@ -798,7 +798,7 @@ export class Crowd {
   // a sidewalk spot between near and far metres away
   spot(at, near, far) {
     const p = {};
-    const edges = this.nav.around(at.x, at.z, far).filter((e) => !e.fast);
+    const edges = this.nav.around(at.x, at.z, far).filter((e) => !e.fast && e.up == null);
     for (let tries = 0; edges.length && tries < 40; tries++) {
       const edge = pick(edges);
       const s = Math.random() * edge.len, side = Math.random() < 0.5 ? 1 : -1;
@@ -964,7 +964,7 @@ export class Crowd {
     }
     ped.yaw += wrap(Math.atan2(other.pos.x - ped.pos.x, other.pos.z - ped.pos.z) - ped.yaw) * damp(6, dt);
     ped.person.play(talk.say?.[mine] || 'listen', 0.45);
-    ped.pos.y += (this.world.floorAt(ped.pos.x, ped.pos.z) - ped.pos.y) * damp(18, dt);
+    ped.pos.y += (this.world.floorAt(ped.pos.x, ped.pos.z, ped.up ? ped.pos.y : null, ped.pos.y) - ped.pos.y) * damp(18, dt);
   }
 
   // someone with a place to be: a counter, a bench, a job of work
@@ -985,7 +985,7 @@ export class Crowd {
     }
     ped.yaw += wrap(post.yaw - ped.yaw) * damp(8, dt);
     ped.person.play(post.clip, 0.45);
-    ped.pos.y += (this.world.floorAt(ped.pos.x, ped.pos.z, ped.up ? ped.pos.y : null) - ped.pos.y) * damp(18, dt);
+    ped.pos.y += (this.world.floorAt(ped.pos.x, ped.pos.z, ped.up ? ped.pos.y : null, ped.pos.y) - ped.pos.y) * damp(18, dt);
   }
 
   #stroll(ped, dt) {

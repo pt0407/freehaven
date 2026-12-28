@@ -524,7 +524,7 @@ export class Boroughs {
           if (s < 0 || start + s < from || start + s >= to) continue;
           const side = n % 2 ? 1 : -1, off = road.width / 2 + 0.7, dx = (bx - ax) / len, dz = (bz - az) / len;
           const x = ax + dx * s - dz * side * off, z = az + dz * s + dx * side * off, y = this.#ground(x, z) + KERB;
-          if (taken?.(x, z)) continue;
+          if (taken?.(x, z) || this.world.roofed?.(x, z, y, tall + 1.6)) continue;
           const ix = dz * side, iz = -dx * side;                  // toward the road
           if (dressing) {
             // the old iron ones with a crook at the top keep to some of the smaller streets
@@ -601,7 +601,7 @@ export class Boroughs {
       if (s < from || s >= to) continue;
       yield;
       const p = spot(s), tall = 9.4, yaw = Math.atan2(p.ix, p.iz);
-      if (taken?.(p.x, p.z)) continue;
+      if (taken?.(p.x, p.z) || this.world.roofed?.(p.x, p.z, p.y, tall + 1.6)) continue;
       m.solid.tube([p.x, p.y - 0.3, p.z], [p.x, p.y + tall, p.z], 0.15, wood, 8, 0.105);
       m.solid.box(p.x, p.y + tall - 0.62, p.z, 0.1, 0.12, 2.3, yaw, '#54432f');
       for (const k of [-1, -0.45, 1]) m.solid.post(p.x + p.ix * k, p.y + tall - 0.5, p.z + p.iz * k, 0.16, 0.045, '#8d9296', 6);
@@ -610,6 +610,8 @@ export class Boroughs {
       if (n < many) {
         // sagging a little between them; one thick cable lower down
         const q = spot(s + gap);
+        // under an interstate they go underground
+        if ([0.15, 0.3, 0.5, 0.7, 0.85, 1].some((t) => this.world.roofed?.(p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t, p.y, tall + 1.6))) continue;
         for (const [k, drop, thick, sag] of [[-1, 0.34, 0.013, 0.5], [-0.45, 0.34, 0.013, 0.5], [1, 0.34, 0.013, 0.5], [0.12, 2.75, 0.03, 0.75]]) {
           let last = null;
           for (let u = 0; u <= 6; u++) {

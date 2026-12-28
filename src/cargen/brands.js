@@ -285,6 +285,25 @@ export const MODELS = {
     colours: [RED, WHITE, BLACK, SILVER, BLUE],
     drive: { mass: 1.9, power: 18, top: 66, grip: 1.27, wheels: 'awd', brake: 25 },
   },
+  // The Volt with ten nozzles of compressed air on it. Its body is folded, not
+  // blown: `fold` gives the crease along its side and the line down its middle.
+  // Never met in traffic: there is one to find, and one to buy.
+  rocket: {
+    tricks: ['thrust', 'lift', 'fans', 'wing'],
+    brand: 'solace', name: 'VOLT ROCKET', class: 'electric hypercar', weight: 0, price: 1250000,
+    L: 4.62, W: 2.0, H: 1.135, wheelbase: 2.825, front: 0.88, wheel: 0.36, tyre: 0.3, ground: 0.1, inset: 0.03,
+    deck: [[0, 0.53], [0.05, 0.62], [0.19, 0.875], [0.24, 0.888], [0.56, 0.935], [0.8, 1.0], [0.93, 1.03], [1, 1.04]],
+    fold: {
+      band: [[0, 0.35], [0.088, 0.29], [0.3, 0.285], [0.895, 0.33], [1, 0.62]],
+      crease: [[0, 0.5], [0.05, 0.585], [0.19, 0.842], [0.3, 0.802], [0.56, 0.832], [0.8, 0.905], [0.95, 0.935], [1, 0.945]],
+      spine: [[0, 0.54], [0.235, 0.872], [0.905, 1.032], [0.955, 1.045], [1, 1.055]],
+    },
+    glass: { cowl: 0.235, header: 0.43, rear: 0.62, end: 0.79, tail: 0.905, width: 0.56, roof: true, line: [[0.345, 1.03], [0.43, 1.1], [0.49, 1.124], [0.55, 1.122], [0.66, 1.097]] },
+    doors: [0.3, 0.565], plan: 'wedge', sweep: [0.46, 0.12], nose: 'solaceRocket', stern: 'solaceRocket', pipes: 'none',
+    flush: true, rim: 'disc', electric: true, sill: 'carbon', scissor: true, gold: true, yoke: true, mirrors: 'none', rocket: true, spoiler: 'flap',
+    colours: [WHITE, SILVER, BLACK, [0x2b2f36, 0], RED],
+    drive: { mass: 1.7, power: 21, top: 82, grip: 1.32, wheels: 'rwd', brake: 27 },
+  },
   civet: {
     tricks: ['nitro'],
     brand: 'kaido', name: 'CIVET', class: 'hatchback', weight: 4,

@@ -123,6 +123,7 @@ export class Car {
     // the body on its springs: [where, how fast]
     this.sway = { pitch: [0, 0], roll: [0, 0], lift: [0, 0] };
     this.was = 0;                     // forward speed last step
+    this.flight = null;               // the one with thrusters: thrusters.js
   }
 
   get speed() { return Math.hypot(this.vel.x, this.vel.y); }
@@ -193,6 +194,7 @@ export class Car {
   }
 
   drive(dt, input, world) {
+    this.flight?.step(dt, input, world);
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const rx = -fz, rz = fx;          // the driver's right
     let ahead = this.vel.x * fx + this.vel.y * fz;
@@ -249,7 +251,7 @@ export class Car {
     if (fall < -3 && !this.airborne) {
       this.sway.lift[1] = Math.max(-1.6, fall * 0.18);   // the springs take the landing
       // coming down crooked can put it over
-      if (Math.abs(side) > 4 || Math.abs(this.yawRate) > 1.2) this.tip.v += (side || this.yawRate) * -0.35;
+      if (!this.flight && (Math.abs(side) > 4 || Math.abs(this.yawRate) > 1.2)) this.tip.v += (side || this.yawRate) * -0.35;
     }
     this.#lie(dt, world);
     this.mesh.rotation.y = this.yaw;
@@ -260,7 +262,7 @@ export class Car {
   #lie(dt, world) {
     let pitch, lean = 0;
     if (this.airborne > 0.05) {
-      pitch = clamp(-this.vy * 0.035, -0.35, 0.35);
+      pitch = this.flight ? this.flight.pitch : clamp(-this.vy * 0.035, -0.35, 0.35);
     } else {
       const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
       const a = this.wheelbase / 2, w = this.halfW * 0.85;
@@ -273,7 +275,7 @@ export class Car {
       if (this.speed > 3 && Math.abs(rough - (this.rough ?? rough)) > 0.08) this.sway.lift[1] += clamp((rough - this.rough) * this.speed * 0.12, -0.7, 0.7);
       this.rough = rough;
     }
-    const k = damp(this.airborne > 0.05 ? 4 : 14, dt);
+    const k = damp(this.airborne > 0.05 ? (this.flight ? 20 : 4) : 14, dt);
     this.mesh.rotation.order = 'YXZ';
     this.mesh.rotation.x += (pitch - this.mesh.rotation.x) * k;
     this.mesh.rotation.z += (lean - this.mesh.rotation.z) * k;
@@ -336,7 +338,8 @@ export class Car {
     for (const k of [1, -1, 0]) {
       const off = k * (this.halfL - this.halfW);
       const p = { x: this.pos.x + fx * off, z: this.pos.z + fz * off };
-      const push = world.pushCircle(p, this.halfW, this.pos.y + 0.3);
+      // it can clear a car or a fence, never a house: nothing built is flown into from above
+      const push = world.pushCircle(p, this.halfW, (this.flight ? Math.min(this.pos.y, world.floorAt(p.x, p.z, this.pos.y) + 2.6) : this.pos.y) + 0.3);
       if (!push) continue;
       this.pos.x += push.x;
       this.pos.z += push.z;
@@ -448,7 +451,7 @@ export class Fleet {
       Object.assign(car, { type: 'traffic', edge, dir, s, lane, cruise: 8.5 + Math.random() * 3, held: 0, pace: 0, off: null, ahead: null });
       // already under way, not waiting to be noticed
       car.pace = edge.pace ? this.#pace(car) : car.cruise * 0.7;
-      car.place(p.x, p.z, Math.atan2(p.fx, p.fz), this.world, edge.air ? 1e4 : -1e4);
+      car.place(p.x, p.z, Math.atan2(p.fx, p.fz), this.world, edge.air ? this.world.along?.(p.x, p.z, p.fx, p.fz) ?? 1e4 : -1e4);
       driving++;
       made++;
     }
@@ -626,7 +629,7 @@ export class Fleet {
     car.vel.set((nx - car.pos.x) / dt, (nz - car.pos.z) / dt);
     car.pos.x = nx;
     car.pos.z = nz;
-    car.pos.y = this.world.floorAt(nx, nz, car.edge.air ? 1e4 : car.pos.y);
+    car.pos.y = (car.edge.air ? this.world.along?.(nx, nz, Math.sin(car.yaw), Math.cos(car.yaw)) : null) ?? this.world.floorAt(nx, nz, car.edge.air ? 1e4 : car.pos.y);
     car.yaw += wrap(Math.atan2(p.fx, p.fz) - car.yaw) * damp(car.pace > 0.5 ? 4.5 : 0, dt);
     car.mesh.rotation.set(0, car.yaw, 0);
     const turned = wrap(car.yaw - (car.heading ?? car.yaw)) / dt;

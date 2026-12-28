@@ -21,11 +21,25 @@ export function curve(points) {
   };
 }
 
+// the same with straight runs and corners, for a body that is folded and not blown
+export function polyline(points) {
+  const n = points.length;
+  return (x) => {
+    if (x <= points[0][0]) return points[0][1];
+    if (x >= points[n - 1][0]) return points[n - 1][1];
+    let i = 0;
+    while (x > points[i + 1][0]) i++;
+    const [ax, ay] = points[i], [bx, by] = points[i + 1];
+    return ay + (by - ay) * (x - ax) / (bx - ax || 1e-6);
+  };
+}
+
 // half width along the car, as a share of the full half width (the nose and
 // tail are rounded further by `warp` in build.js)
 const PLANS = {
   round: [[0, 0.84], [0.015, 0.91], [0.04, 0.95], [0.09, 0.98], [0.2, 1], [0.8, 1], [0.9, 0.98], [0.965, 0.95], [0.988, 0.92], [1, 0.87]],
   box: [[0, 0.92], [0.012, 0.965], [0.05, 0.99], [0.18, 1], [0.9, 1], [0.975, 0.98], [1, 0.93]],
+  fold: [[0, 0.83], [0.05, 0.9], [0.13, 0.985], [0.26, 0.99], [0.34, 0.965], [0.6, 0.97], [0.74, 1], [0.88, 1], [0.95, 0.965], [1, 0.9]],
   wedge: [[0, 0.8], [0.02, 0.88], [0.06, 0.94], [0.14, 0.975], [0.3, 0.985], [0.72, 1.01], [0.9, 0.99], [0.975, 0.95], [1, 0.88]],
 };
 const BELLY = [[0, 0.14], [0.015, 0.06], [0.05, 0.02], [0.12, 0], [0.86, 0], [0.93, 0.04], [0.98, 0.1], [1, 0.2]];
@@ -41,7 +55,7 @@ export function across(points, strips, t) {
   const i = Math.min(b - 1, Math.floor(t));
   const u = t - i;
   const p1 = points[i], p2 = points[i + 1];
-  if (name === 'under') return [p1[0] + (p2[0] - p1[0]) * u, p1[1] + (p2[1] - p1[1]) * u];
+  if (name === 'under' || points.fold) return [p1[0] + (p2[0] - p1[0]) * u, p1[1] + (p2[1] - p1[1]) * u];
   const p0 = points[Math.max(a, i - 1)], p3 = points[Math.min(b, i + 2)];
   const spline = (k) => 0.5 * (2 * p1[k] + (p2[k] - p0[k]) * u + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * u * u + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * u * u * u);
   return [spline(0), spline(1)];
@@ -52,8 +66,8 @@ export function shapeOf(m) {
   const zF = L / 2 - m.front, zR = zF - m.wheelbase;
   const z = (s) => L / 2 - s * L;
   const s = (zz) => (L / 2 - zz) / L;
-  const deck = curve(m.deck);
-  const plan = curve(PLANS[m.plan || 'round']);
+  const deck = (m.fold ? polyline : curve)(m.deck);
+  const plan = curve(PLANS[m.fold ? 'fold' : m.plan || 'round']);
   const belly = curve(BELLY);
   const Ra = r + 0.085;           // the wheel arch
   const archTop = r * 2 + 0.06;
@@ -83,8 +97,27 @@ export function shapeOf(m) {
     return h;
   };
 
+  // A body of flat panels: a dark band along the bottom, a side that leans out to
+  // one crease running nose to tail, and a shoulder that leans back in to the glass.
+  const crease7 = m.fold && polyline(m.fold.crease), spine = m.fold && polyline(m.fold.spine), dark = m.fold && polyline(m.fold.band);
+  const folded = (zz) => {
+    const t = s(zz), w = halfWidth(zz), base = ground + belly(t), low = Math.max(base, arch(zz) ?? base);
+    let near = 0;
+    for (const zc of [zF, zR]) near = Math.max(near, Math.exp(-(((zz - zc) / (Ra * 1.22)) ** 6)));
+    const band = Math.max(low + 0.014, dark(t)), y7 = Math.max(crease7(t), band + 0.045), top = Math.max(deck(t), y7 + 0.012), centre = spine(t);
+    const inner = Math.max(0.2, Math.min(W / 2 - m.tyre - 0.13, w - 0.1)), floor = base + 0.03, tuck = (k) => k + (0.992 - k) * near;
+    const x9 = w * 0.79, x10 = w * (0.7 - 0.22 * Math.min(1, t / m.glass.cowl));
+    return Object.assign([
+      [0, floor], [inner, floor], [inner, Math.max(floor, low - 0.02)],
+      [w * tuck(0.925), low], [w * tuck(0.935), band], [w * tuck(0.968), band + 0.01],
+      [w * tuck(0.986), band + 0.01 + (y7 - band - 0.01) * 0.55], [w, y7],
+      [(w + x9) / 2, (y7 + top) / 2], [x9, top],
+      [x10, centre + (top - centre) * 0.05], [0, centre],
+    ], { fold: true });
+  };
+
   // twelve points from the middle of the floor to the middle of the bonnet
-  const lower = (zz) => {
+  const lower = m.fold ? folded : (zz) => {
     const t = s(zz), w = halfWidth(zz);
     const base = ground + belly(t);
     const a = arch(zz);
@@ -121,8 +154,19 @@ export function shapeOf(m) {
     [g.cowl, belt(z(g.cowl))[1]], ...(traced || [[g.header, H - 0.055], [mid, H - 0.025], [g.rear, H - 0.06]]), [g.tail, belt(z(g.tail))[1]],
   ].filter((p, i, all) => !i || p[0] > all[i - 1][0]));
 
+  // the folded one's: a side pane that comes to a point at the back, a painted rail
+  // that widens to take its place, and one black sheet from the bonnet to the tail
+  const ridge = m.fold && polyline([[g.cowl, spine(g.cowl) + 0.004], ...g.line, [g.tail, spine(g.tail) + 0.004]]);
+  const canopy = (zz) => {
+    const t = s(zz), [bw, by] = belt(zz), base = bw + 0.002, y0 = by - 0.004, y = Math.max(y0 + 0.002, ridge(t)), h = y - y0;
+    const k = Math.min(1, Math.max(0, h) / Math.max(0.1, H - by)), x3 = base - 0.03 * Math.min(1, h / 0.05) - (base - 0.03 - g.width * W / 2) * k, y3 = y - 0.018 * Math.min(1, h / 0.1);
+    const long = Math.hypot(base - x3, y3 - y0) || 1e-6, rail = Math.min(0.075, long * 0.6) / long;
+    const open = (1 - rail) * Math.max(0, Math.min(1, (g.end - t) / (g.end - g.rear))), at = (f) => [base + (x3 - base) * f, y0 + (y3 - y0) * f];
+    return Object.assign([[base, y0], at(open / 2), at(open), [x3, y3], [x3 * 0.5, y + 0.002], [0, y + 0.006]], { fold: true });
+  };
+
   // six points from the foot of the side window to the middle of the roof
-  const upper = (zz) => {
+  const upper = m.fold ? canopy : (zz) => {
     const t = s(zz);
     const [bw, by] = belt(zz);
     const base = bw + 0.004, y0 = by - 0.006;
@@ -137,7 +181,7 @@ export function shapeOf(m) {
     ];
   };
 
-  return { m, L, W, H, r, Ra, zF, zR, z, s, arch, lower, upper, belt, halfWidth, roofLine };
+  return { m, L, W, H, r, Ra, zF, zR, z, s, arch, dark, lower, upper, belt, halfWidth, roofLine };
 }
 
 // ---- triangles ----
@@ -283,6 +327,8 @@ export const LOOK = {
   alloy: finish(0xb9bec6, 0.28, 1),
   darkAlloy: finish(0x3b3e44, 0.34, 0.9),
   steel: finish(0x6c7076, 0.45, 0.8),
+  burnt: finish(0x8b8378, 0.3, 1),
+  brass: finish(0xb08a45, 0.3, 1),
   leather: finish(0x2b231f, 0.62),
   cabin: finish(0x1d1d21, 0.82),
   well: finish(0x050505, 0.96),
@@ -294,6 +340,8 @@ export const LOOK = {
   reflector: finish(0x8a0c12, 0.2, 0.35),
   paintless: finish(0x24262a, 0.4, 0.3),
   reverse: finish(0xe9edf2, 0.12, 0.35, 4),    // glow 4: reversing lamps
+  gold: finish(0x07080a, 0.12, 0.35, 5),       // in the glass: a film of gold on it, and the clearer windscreen
+  goldScreen: finish(0x07080a, 0.12, 0.35, 6),
   screen: finish(0x07080a, 0.12, 0.35, 9),     // the windscreen, clearer than the rest
   lensClear: finish(0xdfe8f2, 0.03, 0, 7),     // glow 7 and 8: clear and red lamp covers, in the glass
   lensRed: finish(0xb0121a, 0.05, 0, 8),

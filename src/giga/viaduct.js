@@ -48,15 +48,22 @@ export function raise({ roads, drops, towns, decks, streets, ground, x0, z0, siz
   // ---- who covers what ----
   const cells = new Map(), key = (x, z) => Math.floor(x / CELL) * 65536 + Math.floor(z / CELL);
   for (const s of strips) for (let k = 1; k < s.st.length; k++) { const a = s.st[k - 1], b = s.st[k], m = EDGE + 1; for (let i = Math.floor((Math.min(a.x, b.x) - m) / CELL); i <= Math.floor((Math.max(a.x, b.x) + m) / CELL); i++) for (let n = Math.floor((Math.min(a.z, b.z) - m) / CELL); n <= Math.floor((Math.max(a.z, b.z) + m) / CELL); n++) { const c = i * 65536 + n; if (!cells.has(c)) cells.set(c, []); cells.get(c).push([s, k]); } }
-  const covered = (x, z, own, pad = 0) => {
-    if (forks.some((f) => Math.hypot(f.x - x, f.z - z) < EDGE - pad)) return true;
+  // `y`: how high the asker is. An interstate that goes over another covers none of it
+  const covered = (x, z, own, y) => {
+    if (forks.some((f) => Math.hypot(f.x - x, f.z - z) < EDGE && Math.abs(f.y - y) < 3)) return true;
     for (const [s, k] of cells.get(key(x, z)) || []) {
       if (s === own) continue;
       const a = s.st[k - 1], b = s.st[k], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1, t = ((x - a.x) * dx + (z - a.z) * dz) / l2; if (t < -0.01 || t > 1.01) continue;
-      const o = ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(l2); if (o > -mix(a.l, b.l, clamp(t, 0, 1)) + pad && o < mix(a.r, b.r, clamp(t, 0, 1)) - pad) return true;
+      const o = ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(l2); const k2 = clamp(t, 0, 1); if (o > -mix(a.l, b.l, k2) && o < mix(a.r, b.r, k2) && Math.abs(mix(a.y, b.y, k2) - y) < 3) return true;
     }
     return false;
   };
+  // is another interstate, or a ramp, running below this spot
+  const across = (x, z, own, y, r) => (cells.get(key(x, z)) || []).some(([s, k]) => {
+    if (s === own) return false;
+    const a = s.st[k - 1], b = s.st[k], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1, t = ((x - a.x) * dx + (z - a.z) * dz) / l2; if (t < -0.05 || t > 1.05) return false;
+    const o = ((z - a.z) * dx - (x - a.x) * dz) / Math.sqrt(l2), k2 = clamp(t, 0, 1); return o > -mix(a.l, b.l, k2) - r && o < mix(a.r, b.r, k2) + r && mix(a.y, b.y, k2) < y - 3;
+  });
 
   // ---- what runs underneath, which the columns keep clear of ----
   const below = []; for (const s of streets) below.push([s.a.x, s.a.z, s.b.x, s.b.z, s.width / 2 + s.walk + 0.9]); for (const { road, pts } of roads) if (road.kind) for (let i = 1; i < pts.length; i++) below.push([...pts[i - 1], ...pts[i], road.width / 2 + 1.8]);
@@ -93,8 +100,8 @@ export function raise({ roads, drops, towns, decks, streets, ground, x0, z0, siz
   };
   const barrel = (x, z, r, y0, y1) => { const n = 10; for (let i = 0; i < n; i++) { const a = i / n * 6.2832, b = (i + 1) / n * 6.2832, f = (v, y) => [x + Math.cos(v) * r, y, z + Math.sin(v) * r]; quad(f(a, y0), f(a, y1), f(b, y1), f(b, y0), COLUMN, [a * r, y0], [b * r, y1]); } wall([x - r * 0.7, 0, z - r * 0.7], [x + r * 0.7, 0, z + r * 0.7], y1); wall([x + r * 0.7, 0, z - r * 0.7], [x - r * 0.7, 0, z + r * 0.7], y1); };
   // columns under a beam, square to the road
-  const bent = (p, ramp) => {
-    const posts = ramp ? [0] : [-10.6, -3.6, 3.6, 10.6], r = ramp ? 0.78 : 0.62, reach = ramp ? 3.3 : 14.4, foot = ramp ? 0.95 : 11.6, half = ramp ? 0.8 : 0.75; if (!posts.every((o) => free(p.x + p.nx * o, p.z + p.nz * o, r))) return false;
+  const bent = (p, ramp, own) => {
+    const posts = ramp ? [0] : [-10.6, -3.6, 3.6, 10.6], r = ramp ? 0.78 : 0.62, reach = ramp ? 3.3 : 14.4, foot = ramp ? 0.95 : 11.6, half = ramp ? 0.8 : 0.75; if (!posts.every((o) => free(p.x + p.nx * o, p.z + p.nz * o, r) && !across(p.x + p.nx * o, p.z + p.nz * o, own, p.y, r + 1))) return false;
     const tx = p.nz, tz = -p.nx, f = (o, v, y) => { const q = at(p, o); return [q[0] + tx * v, q[1] - SLAB - GIRDER + y, q[2] + tz * v]; }, deep = ramp ? 1.5 : CAP;
     // the beam, thinner toward its ends
     for (const v of [-1, 1]) for (const [a, b] of [[-reach, -foot], [-foot, foot], [foot, reach]]) { const da = Math.abs(a) > foot ? 0.55 : deep, db = Math.abs(b) > foot ? 0.55 : deep, q = [f(a, v * half, 0), f(a, v * half, -da), f(b, v * half, -db), f(b, v * half, 0)]; if (v > 0) q.reverse(); quad(...q, CAST, [a, 0], [b, -da]); }
@@ -119,12 +126,12 @@ export function raise({ roads, drops, towns, decks, streets, ground, x0, z0, siz
       // the roadway
       if (ramp) { strip(a, b, (p) => -p.l, (p) => p.r, TAR, HALF); line(a, b, HALF - 0.45, WHITE, HALF, 0); if (a.apart && b.apart) line(a, b, -HALF + 0.45, YELLOW, HALF, 0); } else for (const way of [1, -1]) {
         const mid = SIDE * way; strip(a, b, () => (way > 0 ? 0 : -EDGE), () => (way > 0 ? EDGE : 0), TAR, 7.2, mid);
-        const near = beside && !covered(a.x + a.nx * way * 15.6, a.z + a.nz * way * 15.6, s) && !covered(b.x + b.nx * way * 15.6, b.z + b.nz * way * 15.6, s); if (!beside || near) line(a, b, mid + 5.55 * way, WHITE, 7.2, mid); line(a, b, mid - 5.55 * way, YELLOW, 7.2, mid); for (const o of [-1.85, 1.85]) dashes(a, b, mid + o, 7.2, mid);
+        const near = beside && !covered(a.x + a.nx * way * 15.6, a.z + a.nz * way * 15.6, s, a.y) && !covered(b.x + b.nx * way * 15.6, b.z + b.nz * way * 15.6, s, b.y); if (!beside || near) line(a, b, mid + 5.55 * way, WHITE, 7.2, mid); line(a, b, mid - 5.55 * way, YELLOW, 7.2, mid); for (const o of [-1.85, 1.85]) dashes(a, b, mid + o, 7.2, mid);
       }
       for (let n = 0; n < parts; n++) {
         const p = parts > 1 ? lerp(a, b, n / parts) : a, q = parts > 1 ? lerp(a, b, (n + 1) / parts) : b, m = lerp(p, q, 0.5);
-        for (const sign of [1, -1]) { const e = (sign > 0 ? m.r : m.l) + 0.35, over = beside && covered(m.x + m.nx * sign * e, m.z + m.nz * sign * e, s); if (!over) side(p, q, sign, solid, true); }
-        if (!ramp && !(beside && forks.some((f) => Math.hypot(f.x - m.x, f.z - m.z) < 75)) && !(beside && [...cells.get(key(m.x, m.z)) || []].some(([o]) => o !== s && !o.ramp && o.road !== s.road) && covered(m.x, m.z, s))) {
+        for (const sign of [1, -1]) { const e = (sign > 0 ? m.r : m.l) + 0.35, over = beside && covered(m.x + m.nx * sign * e, m.z + m.nz * sign * e, s, m.y); if (!over) side(p, q, sign, solid, true); }
+        if (!ramp && !(beside && forks.some((f) => Math.hypot(f.x - m.x, f.z - m.z) < 75)) && !(beside && [...cells.get(key(m.x, m.z)) || []].some(([o]) => o !== s && !o.ramp && o.road !== s.road) && covered(m.x, m.z, s, m.y))) {
           const go = (u, v) => { for (let i = 1; i < MEDIAN.length; i++) { const f = (w, c) => at(w, MEDIAN[c][0], MEDIAN[c][1]); quad(f(v, i - 1), f(v, i), f(u, i), f(u, i - 1), CAST, [v.s, MEDIAN[i - 1][1]], [u.s, MEDIAN[i][1] + 0.1]); } }; go(q, p);
           const u = at(p, 0), v = at(q, 0); wall(u, v, Math.max(u[1], v[1]) + 1.3, solid ? undefined : Math.min(u[1], v[1]) - 1.4);
         }
@@ -138,11 +145,11 @@ export function raise({ roads, drops, towns, decks, streets, ground, x0, z0, siz
           const f = (p, v, y2) => at(p, o + v * 0.25, -SLAB - GIRDER + y2); quad(f(a, -1, 0), f(b, -1, 0), f(b, 1, 0), f(a, 1, 0), STEEL, [0, a.s], [0.5, b.s]); quad(f(a, 1, 0.06), f(b, 1, 0.06), f(b, -1, 0.06), f(a, -1, 0.06), STEEL, [0, a.s], [0.5, b.s]);
         }
         // it stands on columns wherever there is room between the streets
-        for (const t of ramp ? [0.5] : [0.5, 0.35, 0.65, 0.2, 0.8, 0.05]) { if (ramp && (k % 3 || !a.apart)) break; const p = lerp(a, b, t); if (p.h < LOW - 0.2 || busy.has(k)) break; if (bent(p, ramp)) { busy.add(k); const j = lerp(a, b, clamp(t, 0.02, 0.98)), u = { ...j }, v = lerp(a, b, clamp(t + 0.25 / 22, 0, 1)); quad(at(u, -u.l, 0.006), at(u, u.r, 0.006), at(v, v.r, 0.006), at(v, -v.l, 0.006), JOINT, [0, 0], [30, 0.2]); break; } }
+        for (const t of ramp ? [0.5] : [0.5, 0.35, 0.65, 0.2, 0.8, 0.05]) { if (ramp && (k % 3 || !a.apart)) break; const p = lerp(a, b, t); if (p.h < LOW - 0.2 || busy.has(k)) break; if (bent(p, ramp, s)) { busy.add(k); const j = lerp(a, b, clamp(t, 0.02, 0.98)), u = { ...j }, v = lerp(a, b, clamp(t + 0.25 / 22, 0, 1)); quad(at(u, -u.l, 0.006), at(u, u.r, 0.006), at(v, v.r, 0.006), at(v, -v.l, 0.006), JOINT, [0, 0], [30, 0.2]); break; } }
         // where the walls end, a face across
         for (const [p, o, sign] of [[a, st[k - 2], 1], [b, st[k + 1], -1]]) { const before = p === a ? k - 1 : k + 1, c = st[before - 1], d = st[before]; if (!o || !c || !d) continue; const was = c.solid && d.solid || (c.solid !== d.solid && Math.min(c.h, d.h) < 1.6); if (!was) continue; const L = at(p, -p.l - WALL, -0.2), R = at(p, p.r + WALL, -0.2), low = (v) => [v[0], ground(v[0], v[2]) - 0.8, v[2]], q = [L, low(L), low(R), R]; if (sign > 0) q.reverse(); quad(...q, PANEL, [0, 0], [30, -p.h]); wall(L, R, L[1] - 1.6); }
       }
-      if (!ramp && k % 2 === 0) { const way = k % 4 ? 1 : -1, p = lerp(a, b, 0.5), [x, y, z] = at(p, way * (EDGE + 0.2), LIP); if (!beside || !covered(p.x + p.nx * way * (EDGE + 0.6), p.z + p.nz * way * (EDGE + 0.6), s)) C.masts.push({ kind: 'lightmast', x: x - fx, z: z - fz, y, yaw: Math.atan2(-p.nz * way, p.nx * way) }); }
+      if (!ramp && k % 2 === 0) { const way = k % 4 ? 1 : -1, p = lerp(a, b, 0.5), [x, y, z] = at(p, way * (EDGE + 0.2), LIP); if (!beside || !covered(p.x + p.nx * way * (EDGE + 0.6), p.z + p.nz * way * (EDGE + 0.6), s, p.y)) C.masts.push({ kind: 'lightmast', x: x - fx, z: z - fz, y, yaw: Math.atan2(-p.nz * way, p.nx * way) }); }
       if (!ramp && b.up === 1 && a.up === 1 && k % 40 === 9) for (const way of [1, -1]) { const [x, y, z] = at(a, way * EDGE * 0.56); C.masts.push({ kind: 'ahead', x: x - fx, z: z - fz, y, tx: a.nz * way, tz: -a.nx * way, name: s.road.name }); }
     }
     close();

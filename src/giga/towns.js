@@ -6,8 +6,9 @@ import { chance, noise, step, mix, clamp, Lines } from './land.js';
 import { DRIVE, REGIONS } from '../homes/library.js';
 import { Junctions, straighten, ramps, EASE } from './junctions.js';
 import { readDown } from './decks.js';
+import { holds, blocksOff } from './sights.js';
 
-const GRID = { grid: [200, 100, 8], old: [150, 92, 52], sprawl: [232, 108, 66], hills: [170, 96, 44], beach: [200, 100, 10], delta: [180, 96, 40], ward: [112, 96, 34], town: [176, 104, 12] };
+export const GRID = { grid: [200, 100, 8], old: [150, 92, 52], sprawl: [232, 108, 66], hills: [170, 96, 44], beach: [200, 100, 10], delta: [180, 96, 40], ward: [112, 96, 34], town: [176, 104, 12] };
 const SOUTH = { trees: ['Oak', 'Magnolia', 'Pecan', 'Pine', 'Peachtree', 'Dogwood', 'Hickory', 'Sweetgum', 'Cedar', 'Poplar', 'Azalea', 'Camellia', 'Walnut', 'Mimosa', 'Holly', 'Sycamore', 'Cherokee', 'Myrtle', 'Willow', 'Laurel'], middle: ['Court', 'Church', 'College', 'Broad', 'Jackson', 'Jefferson', 'Depot', 'Lee', 'Forsyth', 'Commerce'],
   people: ['Oglethorpe', 'Troup', 'Pulaski', 'Crawford', 'Washington', 'Gwinnett', 'Hall', 'Walton', 'Early', 'Jackson', 'Baldwin', 'Clayton', 'Carver', 'Abernathy', 'Clarke', 'Lamar', 'Greene', 'Habersham', 'Telfair', 'Bacon'] };
 // Savannah's squares, row by row: which street each row lies below, and from the west
@@ -20,7 +21,7 @@ const WIDTHS = [30, 11.5, 8.4];           // interstate, highway, country road
 const TANKS = new Set(['NY', 'IL']);      // where a roof has a wooden water tank
 export class Towns {
   // `exits` are the baked junctions (junctions.js)
-  constructor(giga, land, library, real = () => false, { exits = [], forks = [], downs = [] } = {}) {
+  constructor(giga, land, library, real = () => false, { exits = [], forks = [], downs = [] } = {}, sights = []) {
     this.land = land;
     this.library = library;
     this.real = real;
@@ -63,6 +64,9 @@ export class Towns {
       if (p && p.turn == null) p.turn = Math.atan2(qz - z, qx - x);
     }
     for (const p of this.places) { p.turn ??= p.city && p.kind !== 'old' ? 0 : chance(Math.round(p.x), Math.round(p.z), 3) * 3; p.seed = (Math.round(p.x) * 31 + Math.round(p.z)) | 0; p.cos = Math.cos(p.turn); p.sin = Math.sin(p.turn); [p.bu, p.bv, p.bend] = GRID[p.kind]; p.nodes = new Map(); }
+    // the places a city is known by have blocks of their own
+    this.sights = sights;
+    for (const s of sights) { const p = this.places.find((q) => q.city && q.name === s.city && this.states[q.state].id === s.state); if (p) (p.sights ||= []).push(s); }
   }
 
   // what people build there: by the state, and in Georgia by the lie of the land too
@@ -135,7 +139,9 @@ export class Towns {
     if (p.nodes.size > 30000) p.nodes.clear();
     let u = i * p.bu, v = j * p.bv;
     const far = Math.hypot(u, v); let d = far; for (const c of p.centres || []) d = Math.min(d, Math.hypot(u - c.u, v - c.v) * p.core / c.core);
-    const bend = p.bend * step(p.core * 0.8, p.core * 0.8 + 700, d) + (p.kind === 'old' ? 16 : 0);
+    let bend = p.bend * step(p.core * 0.8, p.core * 0.8 + 700, d) + (p.kind === 'old' ? 16 : 0), kept = false;
+    // straight round a sight
+    for (const s of p.sights || []) if (!blocksOff(s, i, j)) { bend = 0; kept = true; }
     const du = noise(u / 940, v / 940, p.seed) * bend, dv = noise(u / 940 + 7.3, v / 940, p.seed + 1) * bend;
     u += du; v += dv;
     const x = p.x + p.cos * u - p.sin * v, z = p.z + p.sin * u + p.cos * v;
@@ -144,6 +150,7 @@ export class Towns {
     let inside = (t < 1 || (p.centres && d < p.core * 2.2)) && (!p.city || t < 0.55 || d < p.core * 3 || noise(x / 3400, z / 3400, 5) > mix(-1, 0.25, (t - 0.55) / 0.45)) && !this.real(x, z);
     let y = 0;
     if (inside) { const s = this.land.at(x, z, {}); y = s.y; inside = s.water == null && y > 1.5 && s.sea > 0.05 && s.amp < 420; }
+    if (kept) { inside = true; y = this.land.height(x, z); }
     const node = { x, z, y, d, t, inside };
     p.nodes.set(k, node);
     return node;
@@ -154,7 +161,10 @@ export class Towns {
     const a = this.corner(p, i, j), b = way ? this.corner(p, i, j + 1) : this.corner(p, i + 1, j);
     if (!a.inside || !b.inside || Math.abs(a.y - b.y) > 34) return null;
     const line = way ? i : j, main = this.#main(p, way, line), out = a.d > p.core * 1.6;
-    if (!main && out && chance(i * 2 + way, j, p.seed) < (way ? 0.3 : 0.05)) return null;
+    // round a sight, and never through it
+    let round = false;
+    for (const s of p.sights || []) { const [i0, j0, i1, j1] = s.blocks; if (way ? j < j0 || j >= j1 || i < i0 || i > i1 : i < i0 || i >= i1 || j < j0 || j > j1) continue; if (way ? i > i0 && i < i1 : j > j0 && j < j1) return null; round = true; }
+    if (!main && out && !round && chance(i * 2 + way, j, p.seed) < (way ? 0.3 : 0.05)) return null;
     const width = main ? (p.city ? 20 : 13) : a.d < p.core ? 14 : p.city && a.d < p.core * 3 ? 11 : 9.4;
     // round Forsyth Park, and nothing through it
     if (p.kind === 'ward' && ((way && i === 0 && j >= 12 && j < 16) || (!way && (i === 0 || i === -1) && j > 12 && j < 16))) return null;
@@ -220,6 +230,7 @@ export class Towns {
         if (mx < x0 || mx >= x1 || mz < z0 || mz >= z1 || !(a.inside && b.inside && c.inside && d.inside)) continue;
         const from = this.#from(p, mx, mz), peak = this.peak, wide1 = p.centres ? Math.hypot(mx - p.x, mz - p.z) : from, dice = chance(i, j, p.seed + 9);
         if (towersOnly && from > tall) continue;
+        if (p.sights?.some((s) => holds(s, i, j))) continue;
         const green = this.green(p, i, j); if (green) { if (!towersOnly) this.#green(p, green, [a, b, c, d], i, j, greens, trees, lots); continue; }
         if (dice < 0.03 && from > p.core * 0.4) { for (let n = 0; n < 26; n++) { const s = 0.12 + 0.76 * chance(i * 31 + n, j, p.seed + 4), t = 0.14 + 0.72 * chance(i, j * 31 + n, p.seed + 5); trees.push(mix(mix(a.x, b.x, s), mix(d.x, c.x, s), t), mix(mix(a.z, b.z, s), mix(d.z, c.z, s), t), (p.city ? this.#shade(p, chance(n, i, j + 9), chance(n, i + 9, j)) : 0) + 0.8 + chance(n, i, j) * 0.5); } continue; }
         const works = p.city && from > tall && p.kind !== 'ward' && noise(mx / 2300, mz / 2300, 8) > 0.42;

@@ -193,6 +193,15 @@ export const NOSES = {
     panels: [{ middle: true, shape: [[0, 0.1], [0.92, 0.12], [1, 0.02], [0, -0.04]], look: 'carbon', out: 0.034 }],
   }),
 
+  // the rocket edition: no lamps to be seen, only a blade of light tucked under a
+  // sharp edge, and below it one dark mouth from corner to corner
+  solaceRocket: () => ({
+    profile: [[-0.3, 0.02], [0, 0.02], [0.3, 0.0], [1, -0.05], [1.05, -0.05]], plate: 0,
+    holes: [{ middle: true, shape: [[0, 0.8], [0.72, 0.8], [0.86, 0.34], [0.84, 0.12], [0, 0.12]], fill: 'none', deep: 0.17, back: LOOK.well, round: 0.004 }],
+    strips: [{ middle: true, path: [[-0.7, 0.825], [0.7, 0.825]], look: 'head', wide: 0.009, out: 0.003, show: true }, { path: [[0.725, 0.82], [0.835, 0.45]], look: 'head', wide: 0.009, out: 0.003, show: true }],
+    panels: [{ middle: true, shape: [[0, 0.1], [0.98, 0.14], [1, 0.02], [0, -0.04]], look: 'carbon', out: 0.05, round: 0.004 }, ],
+  }),
+
   // HOSHINO: one big open mouth and a hard stare
   hoshino: () => ({
     profile: [[-0.2, 0.01], [0, 0.02], [0.06, 0.04], [0.3, 0.036], [0.55, 0.012], [0.78, -0.03], [1.04, -0.13]], plate: 0,
@@ -407,6 +416,14 @@ export const TAILS = {
     holes: [plateRecess(0.1, 0.37)],
     gaps: [[[0, 0.45], [0.48, 0.45], [0.55, 0.52], [0.53, 0.72]]], dots: [[0.36, 0.33], [0.7, 0.35]],
     panels: [{ middle: true, shape: [[0, 0.08], [0.8, 0.09], [0.86, 0], [0, -0.02]], look: 'gloss', out: 0.01, fins: 4 }],
+  }),
+  // the rocket edition: a sharp trailing edge, a line of light right across under
+  // it, and everything below cut away round the nozzles
+  solaceRocket: () => ({
+    profile: [[-0.3, -0.2], [0, -0.17], [0.3, -0.12], [0.56, -0.05], [0.62, 0.0], [0.8, 0.045], [1, 0.05], [1.05, 0.02]], plate: 0, mark: 0, words: 0.8,
+    holes: [{ middle: true, shape: [[0, 0.54], [0.86, 0.54], [0.8, 0.12], [0.7, 0.06], [0, 0.06]], fill: 'none', deep: 0.16, back: LOOK.well, round: 0.006 }],
+    strips: [{ middle: true, path: [[-0.99, 0.6], [0.99, 0.6]], look: 'tail', wide: 0.026, out: 0.006, show: true }],
+    panels: [{ middle: true, shape: [[0, 0.09], [0.8, 0.1], [0.84, 0.0], [0, -0.05]], look: 'carbon', out: 0.02, fins: 8, round: 0.004 }],
   }),
   // four round lamps, close together
   hoshino: () => ({

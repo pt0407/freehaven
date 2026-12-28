@@ -189,6 +189,7 @@ export function buildFace({ m, lower, dir, soups, spec, res, lite, far, slices: 
   // side has its corners or the profile its bends. warp() bends it only there.
   const n = far ? 3 : lite ? 8 : 16, columns = [], levels = [];
   for (let i = -n; i <= n; i++) columns.push(i / n * hw * 1.001);
+  if (m.fold) { for (const k of [-0.7, 0.7]) if (!columns.some((x) => Math.abs(x - k * m.W / 2) < 0.012)) columns.push(k * m.W / 2); columns.sort((a, b) => a - b); }
   for (const y of [...crown.map((p) => p[1]), ...(far ? [] : spec.profile.map(([k]) => yb + k * h))].filter((y) => y >= yb && y <= yt)) if (!levels.some((v) => Math.abs(v - y) < 0.006)) levels.push(y);
   if (!levels.includes(yb)) levels.push(yb);
   levels.sort((a, b) => a - b);

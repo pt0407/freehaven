@@ -3,6 +3,8 @@
 // (data/giga/land.bin, tools/giga.mjs) and noise, so no land is stored at all.
 // No three.js in here: the map workers and the baking tool use it too.
 
+import { LEVEL, outside } from './sights.js';
+
 export const SHEET = { cell: 4, x0: -3260, z0: -780, w: 976, h: 570 };      // kilometres
 export const LAYERS = 8;       // sea, lake, base, amp, wet, state, flat, which lake
 
@@ -70,6 +72,7 @@ export function meander(kx, kz, out) {
 }
 
 const TAPS = [0, 0, 0, 0, 0, 0];
+const PAD = 4;              // kilometres to a square of the index of levelled ground
 export class Land {
   // `sheet` is the baked Int16Array, LAYERS numbers a cell. `isles` lie off a shore with
   // marsh behind them, `swamps` stand in their own water and `domes` are bare rock
@@ -90,6 +93,16 @@ export class Land {
         run += len;
       }
     }
+  }
+
+  // ground levelled for the sights of a city (sights.js)
+  level(sights) {
+    this.pads = new Map();
+    for (const s of sights) {
+      const kx = s.x / 1000, kz = s.z / 1000, r = (Math.hypot(s.w, s.d) / 2 + LEVEL + s.ease) / 1000;
+      for (let i = Math.floor((kx - r) / PAD); i <= Math.floor((kx + r) / PAD); i++) for (let j = Math.floor((kz - r) / PAD); j <= Math.floor((kz + r) / PAD); j++) { const k = i * 8192 + j; if (!this.pads.has(k)) this.pads.set(k, []); this.pads.get(k).push(s); }
+    }
+    return this;
   }
 
   // the sheet at a spot, smoothly: a quadratic spline over nine cells
@@ -179,6 +192,8 @@ export class Land {
     if (sea < 0.03) { y = Math.min(y, 1.5 + (sea - 0.03) * 60, 0.4 + sea * 30 - 0.2); if (y < 0) water = 0; y = Math.max(y, -60); }
     if (sea < 0.4 && !river && kx > this.shore[0] && kx < this.shore[2] && kz > this.shore[1] && kz < this.shore[3]) { y = this.#coast(kx, kz, sea, y, out); water = y < 0 ? 0 : null; }
     if (tidal && !river && y > 0 && y < 2 && kx > this.shore[0] && kx < this.shore[2] && kz > this.shore[1] && kz < this.shore[3]) out.marsh = Math.max(out.marsh, tidal * step(2, 1.75, y));
+    const pads = this.pads?.get(Math.floor(kx / PAD) * 8192 + Math.floor(kz / PAD));
+    if (pads) for (const s of pads) { const d = outside(s, x, z) - LEVEL; if (d < s.ease) { y = mix(s.y, y, step(0, s.ease, d)); if (d < 0) { water = null; out.marsh = out.bog = out.bare = 0; } } }
     out.y = y; out.water = water != null && y < water ? water : null;
     return out;
   }

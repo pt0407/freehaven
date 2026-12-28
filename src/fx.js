@@ -88,7 +88,10 @@ class Cloud {
       uniforms: { map: { value: map }, scale: { value: 800 } },
       vertexShader: `attribute vec4 look; attribute float size; uniform float scale; varying vec4 v;
         void main() { v = look; vec4 p = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = min(900.0, size * scale / max(0.3, -p.z)); gl_Position = projectionMatrix * p; }`,
+          gl_PointSize = min(900.0, size * scale / max(0.3, -p.z)); gl_Position = projectionMatrix * p;
+          // judged as if it stood half its width nearer, so the road does not slice it off flat
+          vec4 q = projectionMatrix * vec4(p.xy, min(p.z + size * 0.55, -0.35), 1.0);
+          gl_Position.z = q.z / q.w * gl_Position.w; }`,
       fragmentShader: `uniform sampler2D map; varying vec4 v;
         void main() { float a = texture2D(map, gl_PointCoord).a * v.a; if (a < 0.01) discard; gl_FragColor = vec4(v.rgb, a); }`,
       transparent: true,

@@ -55,7 +55,7 @@ export class MapView {
     for (const tag of this.sheets.keys()) if (tag !== 'city' && !nav.chunks.has(tag)) { this.sheets.delete(tag); changed = true; }
     const missing = [];
     if (!this.sheets.has('city')) missing.push(['city', [...nav.edges].filter((e) => e.fixed)]);
-    for (const [tag, edges] of nav.chunks) if (this.sheets.get(tag)?.edges !== edges) missing.push([tag, edges]);
+    for (const [tag, edges] of nav.chunks) if (!tag.startsWith('sight:') && this.sheets.get(tag)?.edges !== edges) missing.push([tag, edges]);
     if (missing.length) {
       if (!this.sheets.size) {
         for (const [tag, edges] of missing) for (const _ of this.#ink(tag, edges));

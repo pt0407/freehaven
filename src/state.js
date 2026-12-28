@@ -292,6 +292,8 @@ export class StateMap {
       }
       if (out.pond) place(this.#pond(out.pond), false);
       yield 'batch';
+      // what stands under a raised interstate has to know that it is there
+      if (out.roads) this.viaducts?.addSquare(key, out.viaducts);
       if (this.listener) yield* this.listener.addSquare(key, out.records, ix, iz, size, !!out.roads);
       yield 'plots';
       if (out.roads) {
@@ -308,8 +310,6 @@ export class StateMap {
         yield 'dressing';
         this.bridges?.addSquare(key, out.over);
         yield 'bridges';
-        this.viaducts?.addSquare(key, out.viaducts);
-        yield 'viaducts';
       } else if (out.woods) { this.woods?.addSquare(key, tile, out.woods, []); yield 'woods'; }
     } else {
       const n = (grid - 1) / 8;

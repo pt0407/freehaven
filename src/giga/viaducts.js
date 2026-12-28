@@ -79,5 +79,33 @@ export class Viaducts {
     return best;
   }
 
+  // the deck of the road that runs this way: where two cross, a car stays on its own
+  along(x, z, fx, fz) {
+    let best = null, fit = 0;
+    for (const { c, i, d } of this.cells.get(key(x, z)) || []) {
+      if (d) { if (best == null && Math.hypot(x - d[0], z - d[1]) < d[2]) best = d[3]; continue; }
+      const s = c.strips, dx = s[i + 8] - s[i], dz = s[i + 9] - s[i + 1], l = Math.hypot(dx, dz) || 1, t = ((x - s[i]) * dx + (z - s[i + 1]) * dz) / l / l; if (t < -0.02 || t > 1.02) continue;
+      const k = clamp(t, 0, 1), o = ((z - s[i + 1]) * dx - (x - s[i]) * dz) / l, a = mix(s[i + 4], s[i + 12], k), b = mix(s[i + 5], s[i + 13], k); if (o < -a - 0.42 || o > b + 0.42) continue;
+      const m = clamp((o + a) / (a + b || 1), 0, 1), top = mix(mix(s[i + 6], s[i + 7], m), mix(s[i + 14], s[i + 15], m), k), how = Math.abs(fx * dx + fz * dz) / l;
+      if (best == null || how > fit + 0.05 || (how > fit - 0.05 && top > best)) { best = top; fit = Math.max(fit, how); }
+    }
+    return best;
+  }
+
+  // is there a deck over this spot, near or far, less than `room` above height `y`?
+  over(x, z, y, room) {
+    for (const list of this.squares.values()) for (const c of list) {
+      if (Math.abs(x - c.x) > c.r + 16 || Math.abs(z - c.z) > c.r + 16) continue;
+      const s = c.strips;
+      for (let i = 0; i < s.length; i += N) {
+        const dx = s[i + 8] - s[i], dz = s[i + 9] - s[i + 1], l2 = dx * dx + dz * dz || 1, t = ((x - s[i]) * dx + (z - s[i + 1]) * dz) / l2; if (t < -0.1 || t > 1.1) continue;
+        const o = ((z - s[i + 1]) * dx - (x - s[i]) * dz) / Math.sqrt(l2), k = clamp(t, 0, 1), top = Math.min(s[i + 6], s[i + 7], s[i + 14], s[i + 15]);
+        if (o > -mix(s[i + 4], s[i + 12], k) - 1.2 && o < mix(s[i + 5], s[i + 13], k) + 1.2 && top > y + 1.5 && top < y + room) return true;
+      }
+      for (const [a, b, r, top] of c.discs) if (Math.hypot(x - a, z - b) < r + 1.2 && top > y + 1.5 && top < y + room) return true;
+    }
+    return false;
+  }
+
   on(p) { const top = this.floor(p.x, p.z, p.y); return top != null && p.y > top - 1.5; }
 }

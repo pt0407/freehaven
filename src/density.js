@@ -73,6 +73,7 @@ export class Density {
     this.game = game;
     this.walkers = [];
     this.curbs = new Map();      // street -> its parking spaces
+    this.yards = new Map();      // car parks off the street (sights/index.js): name -> plots of forty metres
     this.moving = new Map();     // a distant driver -> its place in the batch
     this.wait = 0;
     this.stamp = 0;
@@ -248,6 +249,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   reset() {
     for (const [, slots] of this.curbs) for (const s of slots) this.#empty(s);
     this.curbs.clear();
+    for (const plots of this.yards.values()) for (const p of plots) { for (const s of p.slots || []) this.#empty(s); p.slots = null; }
     this.walkers.length = 0;
   }
 
@@ -315,7 +317,8 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       this.curbs.delete(edge);
     }
     const kinds = [...this.shapes.keys()].filter((k) => k !== 'taxi' && k !== 'transit');
-    const weights = kinds.map((k) => MODELS[k].weight || 1), total = weights.reduce((a, b) => a + b, 0);
+    const weights = kinds.map((k) => MODELS[k].weight ?? 1), total = weights.reduce((a, b) => a + b, 0);
+    this.#lots(p, kinds, weights, total);
     let fresh = 0;
     const began = performance.now();
     for (const edge of near) {
@@ -343,7 +346,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
           // on a two-way street each kerb faces its own way
           const face = edge.oneway ? 1 : side;
           // every space is remembered; who is in it depends on the hour
-          const slot = { x: q.x, z: q.z, y: g.world.floorAt(q.x, q.z), yaw: Math.atan2(q.fx * face, q.fz * face), kind, colour, roll: chance(n), id: null, car: null, gone: false, edge, s: at, side, face, kerb };
+          const slot = { x: q.x, z: q.z, y: g.world.floorAt(q.x, q.z, null, -1e4), yaw: Math.atan2(q.fx * face, q.fz * face), kind, colour, roll: chance(n), id: null, car: null, gone: false, edge, s: at, side, face, kerb };
           if (slot.roll <= full) this.#arrive(slot, p);
           slots.push(slot);
         }
@@ -368,6 +371,29 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
         }
         if (s.id != null) this.#show(s, p);
       }
+    }
+  }
+
+  // a car park: `spots` { x, z, y, yaw }, every one with a car in it
+  park(name, spots) {
+    this.unpark(name);
+    const plots = new Map();
+    for (const s of spots) { const k = `${Math.floor(s.x / 40)}|${Math.floor(s.z / 40)}`; if (!plots.has(k)) plots.set(k, { x: (Math.floor(s.x / 40) + 0.5) * 40, z: (Math.floor(s.z / 40) + 0.5) * 40, spots: [], slots: null }); plots.get(k).spots.push(s); }
+    this.yards.set(name, [...plots.values()]);
+  }
+  unpark(name) { for (const p of this.yards.get(name) || []) for (const s of p.slots || []) this.#empty(s); this.yards.delete(name); }
+
+  #lots(p, kinds, weights, total) {
+    for (const plots of this.yards.values()) for (const plot of plots) {
+      const d = Math.hypot(plot.x - p.x, plot.z - p.z);
+      if (d > CURB_R + 60) { if (plot.slots) { for (const s of plot.slots) this.#empty(s); plot.slots = null; } continue; }
+      if (!plot.slots && d < CURB_R + 30) {
+        plot.slots = plot.spots.map((q) => {
+          const n = Math.round(q.x * 7 + q.z * 131); let roll = chance(n + 2) * total, i = 0; while (i < kinds.length - 1 && (roll -= weights[i]) > 0) i++;
+          const colours = MODELS[kinds[i]].colours, slot = { ...q, kind: kinds[i], colour: colours[Math.floor(chance(n + 3) * colours.length)], id: null, car: null, gone: false }; this.#arrive(slot, p); return slot;
+        });
+      }
+      if (plot.slots) for (const s of plot.slots) if (s.id != null && !s.car && !s.gone) this.#show(s, p);
     }
   }
 
@@ -442,6 +468,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   promote(i) {
     const w = this.walkers[i], { crowd } = this.game, person = crowd.named(this.faces[w.face]), ped = crowd.add(person, w.x, w.z);
     Object.assign(ped, { edge: w.edge, s: w.s, side: w.side, dir: w.dir, off: w.off, cross: w.cross, plan: w.plan, over: w.over });
+    if (w.edge.up != null) { ped.up = true; ped.pos.y = w.y; }
     ped.speed = w.speed || 1.3;
     ped.yaw = w.yaw;
     ped.cop = ped.role === 'police';
@@ -456,13 +483,15 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     return c.type !== 'parked' || Math.hypot(c.pos.x - slot.x, c.pos.z - slot.z) > 0.6 || c.damage > 0;
   }
 
+  *#rows() { yield* this.curbs.values(); for (const plots of this.yards.values()) for (const p of plots) if (p.slots) yield p.slots; }
+
   // a parked one becomes a car he can open as he comes to it
   #swapParked(p) {
     const g = this.game, fleet = g.fleet;
     const reach = SWAP_PARKED + Math.min(30, (g.player.car?.speed || 0) * 1.3);
     const here = new Set(fleet.cars);
     let make = 3;
-    for (const slots of this.curbs.values()) {
+    for (const slots of this.#rows()) {
       for (const s of slots) {
         if (s.gone || s.id == null || s.busy) continue;
         const d = Math.hypot(s.x - p.x, s.z - p.z);
@@ -524,7 +553,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       if (n >= 260 || Math.hypot(x - p.x, z - p.z) > DETAIL_R) return;
       this.shade.setMatrixAt(n++, m4.compose(v3.set(x, y + 0.015, z), quat.setFromAxisAngle(UP, yaw), one.clone().set(shape.halfW * 2.9, 1, shape.halfL * 2.6)));
     };
-    for (const slots of this.curbs.values()) for (const s of slots) if (!s.car && !s.gone && s.id != null) lay(s.x, s.y, s.z, s.yaw, this.shapes.get(s.kind));
+    for (const slots of this.#rows()) for (const s of slots) if (!s.car && !s.gone && s.id != null) lay(s.x, s.y, s.z, s.yaw, this.shapes.get(s.kind));
     for (const car of this.moving.keys()) lay(car.pos.x, car.pos.y, car.pos.z, car.yaw, this.shapes.get(car.kind));
     this.shade.count = n;
     this.shade.instanceMatrix.needsUpdate = true;
@@ -546,8 +575,9 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
 
   #spawn(p, near) {
     const g = this.game;
-    const list = this.streets;
-    for (let tries = 0; list.length && tries < 12; tries++) {
+    // at a landmark most of them are there for it, not for the street outside
+    const own = g.sights?.ways(), list = own?.length && Math.random() < 0.65 ? own : this.streets;
+    for (let tries = 0; list.length && tries < (list === own ? 24 : 12); tries++) {
       const edge = list[Math.floor(Math.random() * list.length)];
       // the avenues draw the crowds, long blocks more than short
       if (Math.random() > Math.min(1, edge.len / 90) * (edge.width > 17 * GROW ? 1 : 0.65) || edge.name === 'Shipyard Road') continue;
@@ -584,7 +614,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   // where he is on his pavement, and which way he faces
   #stand(w, snap, dt = 0) {
     const q = this.game.kerbs.walk(w.edge, w.dir, w.s, w.side, w.off, spot);
-    if (snap) { w.x = q.x; w.z = q.z; w.y = this.game.world.floorAt(q.x, q.z); } else {
+    if (snap) { w.x = q.x; w.z = q.z; w.y = w.edge.up ?? this.game.world.floorAt(q.x, q.z, null, -1e4); } else {
       // rounding a corner without a jump
       const k = Math.min(1, dt * 3.5);
       w.x += (q.x - w.x) * k;
@@ -596,7 +626,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   #walk(dt, p, beat) {
     const g = this.game, crowd = g.crowd;
     this.mood = levels(p.x, p.z, g.clock);
-    const want = Math.round(PEOPLE * this.mood.feet * settings.values.people);
+    const want = Math.round(PEOPLE * Math.max(this.mood.feet, g.sights?.busy(g.clock) || 0) * settings.values.people);
     const real = crowd.peds.filter((q) => !q.brain && !q.post && !q.route);
     this.look = g.camera.getWorldDirection(this.eye ||= new THREE.Vector3());
     if (beat) {
@@ -623,17 +653,21 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     const aiming = g.player.aiming;
     const reach = REAL_R + Math.min(25, (g.player.car?.speed || 0) * 1.3);
     let flesh = real.length, make = 4;
+    // come to a landmark, the crowd of the street gives way to the crowd inside, little by little
+    const own = beat && g.sights?.ways(); let there = 0;
+    if (own?.length) for (const w of this.walkers) if (!w.edge.drive) there++;
+    const yields = own?.length && there < this.walkers.length * 0.5;
     for (let i = this.walkers.length - 1; i >= 0; i--) {
       const w = this.walkers[i];
       const dx = w.x - p.x, dz = w.z - p.z, d = Math.hypot(dx, dz);
-      if (d > WALK_R + 12 || (beat && total > want + 20 && d > 60 && Math.random() < 0.15)) { this.walkers.splice(i, 1); continue; }
+      if (d > WALK_R + 12 || (beat && total > want + 20 && d > 60 && Math.random() < 0.15) || (yields && w.edge.drive && d > 38 && Math.random() < 0.12)) { this.walkers.splice(i, 1); continue; }
       if (w.speed) {
         const speed = w.hurry > 0 ? 3.8 : w.speed;
         w.hurry -= dt;
         w.step = (w.step + dt * speed * 5.6) % STEPS;
         if (w.cross) w.waits = !g.signals.walkOver(w, speed, dt);
         if (w.cross) {
-          if (d < 70) w.y = g.world.floorAt(w.x, w.z);
+          if (d < 70) w.y = w.edge.up ?? g.world.floorAt(w.x, w.z, null, -1e4);
         } else {
           w.waits = false;
           g.signals.advance(w, speed * dt);
