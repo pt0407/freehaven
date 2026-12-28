@@ -104,7 +104,7 @@ class Store {
 // on this hardware every separate piece costs as much as a thousand triangles.
 // Crops (by smaller patches) and undergrowth are never drawn one by one.
 const NEAR = 44, MIDDLE = 115, PATCH = 40, ROWS = 24, BIG = 6.6;
-const CROPS = new Set(['corn', 'wheat']), GROWN = new Set([...CROPS, 'fern', 'tallgrass', 'reeds']);
+const CROPS = new Set(['corn', 'wheat', 'cotton', 'peanuts', 'cordgrass']), GROWN = new Set([...CROPS, 'fern', 'tallgrass', 'reeds']);
 
 export class Shelf {
   constructor(scene, night, { solid = 620000, leaf = 170000, most = 5000, workers = 2, reach = 1, patches = false } = {}) {

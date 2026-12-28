@@ -1,6 +1,7 @@
 // The phone: O takes it out, the mouse or the number keys work it. Calls and
 // messages, a cab to where he stands, maps of the real places, the news, the
 // bank, food to the door, the weather, the camera and what he has done so far.
+import { CAST, STORY } from './story.js';
 import * as THREE from 'three';
 import { SKIES } from './weather.js';
 import { YARD } from './shipyard.js';
@@ -23,7 +24,7 @@ const titled = (words) => words.charAt(0) + words.slice(1).toLowerCase();
 const carName = (kind) => { const m = MODELS[FLEET[kind]?.model || kind]; return `${titled(BRANDS[m.brand].name)} ${titled(m.name)}`; };
 // the ones that stay on until turned off
 const CHEATS = [
-  ['guns', 'Guns in missions'],
+  ['guns', 'Guns anywhere'],
   ['health', 'Never hurt'],
   ['ammo', 'Endless ammo'],
   ['cars', 'Any car for free'],
@@ -129,12 +130,15 @@ export class Phone {
     this.draw();
   }
 
-  get unread() { return this.texts.filter((t) => t.unread).length; }
+  // with the story set aside its people are not in his messages, but stay in the save
+  get inbox() { return STORY ? this.texts : this.texts.filter((t) => !CAST.includes(t.from)); }
+
+  get unread() { return this.inbox.filter((t) => t.unread).length; }
 
   // what the people in his life send, as things happen
   #news() {
     const g = this.game, story = g.story;
-    if (story.inPrologue || story.busy) return;
+    if (!STORY || story.inPrologue || story.busy) return;
     if (story.done === 0) {
       this.text('Marisol', 'You landed? Come straight to Seventh. Take a cab if you must.', [['On my way', 'Good. The door is the one by the alley.'], ['Busy', 'Busy people also eat. Come.']], 'landed');
     } else {
@@ -153,6 +157,15 @@ export class Phone {
       this.way = { x: at.x, z: at.z, name };
       g.hud.toast(`Guiding to ${name}`);
     };
+    const others = [
+      { name: 'City Cabs', sub: '24 hours', lines: ['City Cabs. Where to?'], then: ['Book one', () => this.go('Taxi')] },
+      { name: '911', sub: 'Emergency', lines: ['911, what is the address of your emergency?', 'Sir? Sir, this line is for emergencies.'] },
+    ];
+    if (!STORY) return [
+      { name: 'The garage', sub: 'Repairs and parts', lines: ['Garage. Bring it round, we will have a look.'], then: ['Show me the way', go('garage', 'The garage')] },
+      { name: 'Dee’s Pawn', sub: 'Avenue B', lines: ['Counter is open. Cash, no questions.'], then: ['Show me the way', go('pawn', 'Dee’s Pawn')] },
+      ...others,
+    ];
     return [
       { name: 'Marisol', sub: 'Aunt', lines: night ? ['It is late, Rafa.', 'Whatever Teo is paying you, it is not enough. Come home.']
         : done === 0 ? ['Rafa? Where are you? Dinner is going cold.', 'Seventh Street, same door as always.']
@@ -160,8 +173,7 @@ export class Phone {
       { name: 'Teo', sub: 'Old friend', lines: night ? ['I am right in front of you, man. Put the phone away.']
         : ['Yo. You need wheels, the garage still owes me.', 'Do not tell them I sent you. Actually do. It makes them nervous.'], then: night ? null : ['Show me the garage', go('garage', 'The garage')] },
       ...(done > 0 ? [{ name: 'Dee', sub: 'Pawn, Avenue B', lines: ['Counter is open. Cash, no questions.', 'And nothing that is still warm.'], then: ['Show me the shop', go('pawn', 'Dee’s')] }] : []),
-      { name: 'City Cabs', sub: '24 hours', lines: ['City Cabs. Where to?'], then: ['Book one', () => this.go('Taxi')] },
-      { name: '911', sub: 'Emergency', lines: ['911, what is the address of your emergency?', 'Sir? Sir, this line is for emergencies.'] },
+      ...others,
     ];
   }
 
@@ -187,7 +199,7 @@ export class Phone {
       case 'Phone': return { title: 'Phone', choices: this.#contacts().map((c) => [c.name, c.sub, () => this.ring(c)]) };
       case 'call': return { title: '', call: this.call, choices: [...(this.call?.then && this.call.said >= this.call.lines.length ? [[this.call.then[0], '', () => { const act = this.call.then[1]; this.call = null; this.page = 'home'; act(); }]] : []), ['End call', '', () => this.hang()]] };
       case 'Messages': {
-        const who = [...new Set(this.texts.map((t) => t.from).reverse())];
+        const who = [...new Set(this.inbox.map((t) => t.from).reverse())];
         return { title: 'Messages', text: who.length ? [] : ['No messages yet.'], choices: who.map((name) => {
           const thread = this.texts.filter((t) => t.from === name), last = thread[thread.length - 1];
           return [`${thread.some((t) => t.unread) ? '● ' : ''}${name}: ${last.words}`, '', () => this.go('thread', name)];

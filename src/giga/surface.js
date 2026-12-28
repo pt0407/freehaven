@@ -118,12 +118,14 @@ export function waterMaterial() {
       .replace('#include <map_fragment>', `float shore = smoothstep(0.0, 5.0, vDeep);
 diffuseColor.rgb = mix(vec3(0.075, 0.115, 0.1), vec3(0.012, 0.04, 0.058), shore);
 float lap = sin(vDeep * 9.0 - tide * 1.3 + texture2D(grainMap, vSpot.xz / 23.0).a * 9.0);
-float foam = smoothstep(0.75, 0.05, vDeep) * smoothstep(0.35, 0.95, lap) * texture2D(grainMap, vSpot.xz / 3.0).g * 1.5;
+float inland = smoothstep(1.2, 2.5, vSpot.y);      // no surf on a lake, and a swamp's water is brown as tea
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.007, 0.0055, 0.003), inland * (1.0 - shore) * 0.94);
+float foam = (1.0 - inland) * smoothstep(0.75, 0.05, vDeep) * smoothstep(0.35, 0.95, lap) * texture2D(grainMap, vSpot.xz / 3.0).g * 1.5;
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75), clamp(foam, 0.0, 0.8));
-diffuseColor.a = clamp(mix(0.35, 0.97, smoothstep(0.0, 2.6, vDeep)) + foam, 0.0, 1.0) * smoothstep(-0.02, 0.06, vDeep);`)
+diffuseColor.a = clamp(mix(mix(0.35, 0.86, inland), 0.98, smoothstep(0.0, mix(2.6, 0.9, inland), vDeep)) + foam, 0.0, 1.0) * smoothstep(-0.02, 0.06, vDeep);`)
       .replace('#include <normal_fragment_maps>', `{
   vec2 p = vSpot.xz;
-  float away = length(vViewPosition), calm = 1.0 / (1.0 + away / 260.0);
+  float away = length(vViewPosition), calm = (1.0 - 0.72 * smoothstep(1.2, 2.5, vSpot.y) * smoothstep(5.0, 1.0, vDeep)) / (1.0 + away / 260.0);      // still water in a swamp
   vec2 e = vec2(0.012, 0.0);
   vec2 a = p / 9.0 + vec2(tide * 0.035, tide * 0.02), b = p.yx / 23.0 - vec2(tide * 0.017, tide * 0.026), c = p / 3.1 + vec2(-tide * 0.06, tide * 0.05);
   #define HIGH(o) (texture2D(grainMap, a + o).a + texture2D(grainMap, b + o * 0.4).a * 1.7 + texture2D(grainMap, c + o * 2.6).a * 0.35)
@@ -132,6 +134,8 @@ diffuseColor.a = clamp(mix(0.35, 0.97, smoothstep(0.0, 2.6, vDeep)) + foam, 0.0,
   normal = normalize((viewMatrix * vec4(up, 0.0)).xyz);
 }`);
   };
-  m.customProgramCacheKey = () => 'giga-water';
+  // trees stand all round a swamp, so there is less sky in it
+  { const was = m.onBeforeCompile; m.onBeforeCompile = (shader) => { was(shader); shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 1.0 - 0.5 * inland * (1.0 - shore);'); }; }
+  m.customProgramCacheKey = () => 'giga-water4';
   return m;
 }

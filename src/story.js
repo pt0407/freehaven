@@ -8,7 +8,11 @@ import { lastStop } from './laststop.js';
 
 const NAMES = { voicemail: 'Voicemail', rafa: 'Rafa', marisol: 'Marisol', kurt: 'Kurt', donnie: 'Donnie', crane: 'Crane', brick: 'Brick', dee: 'Dee', teo: 'Teo', cabbie: 'Cab driver' };
 const COLOURS = { rafa: '#ffcf3f', marisol: '#ff9ec4', crane: '#ff6a5a', kurt: '#8fd3a8', donnie: '#8fd3a8', brick: '#8fd3a8', dee: '#c9a6ff', teo: '#7fd0ff', voicemail: '#ff9ec4', cabbie: '#ffe08a' };
-const MISSIONS = [
+// Set aside on 2026-12-28 at the user's word: no prologue, no missions, nobody of
+// theirs on the phone. Free roam only. true brings all of it back.
+export const STORY = false;
+export const CAST = ['Marisol', 'Teo', 'Dee'];
+const MISSIONS = !STORY ? [] : [
   { id: 'lastStop', name: 'Last Stop', at: 'walkup', about: 'Come home to East 7th Street' },
   { id: 'borrowed', name: 'Borrowed', at: 'garage', about: 'Find out where the van goes' },
   { id: 'stoopNight', name: 'Stoop Night', at: 'walkup', about: 'Hold the walk-up until morning' },
@@ -43,7 +47,7 @@ export class Story {
     this.#placeRing();
     // the first time he plays, it starts four years early
     this.inPrologue = false;
-    this.pending = !game.save.prologue && this.done === 0;
+    this.pending = STORY && !game.save.prologue && this.done === 0;
     this.checkpoint = 0;
     this.retry = null;
     this.cine = false;
@@ -55,6 +59,7 @@ export class Story {
 
   // from the top, or again from the last checkpoint
   playPrologue(fresh = false) {
+    if (!STORY) return;
     if (this.run) this.#clear();
     if (fresh) this.checkpoint = 0;
     if (!this.inPrologue) this.before = { day: this.game.clock.day, minutes: this.game.clock.minutes, money: this.game.money };
@@ -62,6 +67,8 @@ export class Story {
     this.pending = false;
     this.retry = null;
     if (this.game.town.room) this.game.town.leave();
+    // that night was in New York, wherever in the country he is now
+    if (!this.game.frames.home) { if (this.game.player.car) this.game.leave(); this.game.frames.bring(); }
     this.game.player.select(0);
     this.game.player.weapon = 0;
     this.begin(PROLOGUE);

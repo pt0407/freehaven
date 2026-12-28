@@ -6,7 +6,8 @@ import { nursery, WIND } from './trees.js';
 import { lie } from './land.js';
 
 const CHUNK = 96, REACH = 1050, REAL = 82, STEP = 8.6, MOST = 56000, EACH = 230, SOLID = 46;
-const MAPLE = 0, SPRUCE = 1, PALM = 2, OAK = 3, BIRCH = 4, PINE = 5;
+const MAPLE = 0, SPRUCE = 1, PALM = 2, OAK = 3, BIRCH = 4, PINE = 5, LIVEOAK = 6, LOBLOLLY = 7, CYPRESS = 8;
+const TALLER = [1, 1, 1, 1, 1, 1, 1.12, 1.6, 1.45], SHADE = [1, 1.75, 1.1, 1, 1, 1.5, 1.05, 1.35, 1.1], KINDS = TALLER.length;
 const h = (i, j, s) => { const v = Math.sin(i * 127.1 + j * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
 
 export class Woods {
@@ -15,7 +16,7 @@ export class Woods {
     this.scene = scene; this.world = world;
     this.squares = new Map(); this.chunks = new Map(); this.free = []; this.top = 0;
     this.at = new THREE.Vector3(1e9, 0, 0); this.eye = { value: new THREE.Vector3() };
-    const { maple, spruce, oak, birch, pine } = nursery(), models = [maple, spruce, palm, oak, birch, pine];
+    const { maple, spruce, oak, birch, pine, liveoak, loblolly, cypress } = nursery(), models = [maple, spruce, palm, oak, birch, pine, liveoak, loblolly, cypress];
     this.kinds = models.map((model, k) => {
       const parts = [], box = new THREE.Box3();
       model.updateMatrixWorld(true);
@@ -37,7 +38,7 @@ export class Woods {
 
   // each kind of tree from the side, in even light
   #pictures(renderer, models) {
-    const N = 256, target = new THREE.WebGLRenderTarget(N * 6, N, { colorSpace: THREE.NoColorSpace, type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+    const N = 256, target = new THREE.WebGLRenderTarget(N * KINDS, N, { colorSpace: THREE.NoColorSpace, type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
     const scene = new THREE.Scene(), was = renderer.getRenderTarget(), clear = renderer.getClearAlpha(), tone = renderer.toneMapping, shade = renderer.shadowMap.enabled, colour = renderer.getClearColor(new THREE.Color());
     scene.add(new THREE.HemisphereLight(0xffffff, 0x8f8f8f, 3.0));
     this.shape = [];
@@ -65,15 +66,15 @@ export class Woods {
     g.instanceCount = 0;
     const m = new THREE.MeshLambertMaterial({ map, alphaTest: 0.38, side: THREE.DoubleSide });
     m.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, { eye: this.eye, wides: { value: this.shape.map((s) => s[0]) }, gains: { value: [1, 1.75, 1.1, 1, 1, 1.5] } });
+      Object.assign(shader.uniforms, { eye: this.eye, wides: { value: this.shape.map((s) => s[0]) }, gains: { value: SHADE } });
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 spot;\nattribute vec2 sort;\nuniform vec3 eye;\nuniform float wides[6];\nuniform float gains[6];\nvarying float vTone;')
-        .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMapUv = vec2((sort.x + (sort.y > 0.5 ? uv.x : 1.0 - uv.x) * 0.98 + 0.01) / 6.0, uv.y * 0.99 + 0.005);\nvTone = (0.78 + sort.y * 0.44) * gains[int(sort.x)];')
+        .replace('#include <common>', `#include <common>\nattribute vec4 spot;\nattribute vec2 sort;\nuniform vec3 eye;\nuniform float wides[${KINDS}];\nuniform float gains[${KINDS}];\nvarying float vTone;`)
+        .replace('#include <uv_vertex>', `#include <uv_vertex>\nvMapUv = vec2((sort.x + (sort.y > 0.5 ? uv.x : 1.0 - uv.x) * 0.98 + 0.01) / ${KINDS}.0, uv.y * 0.99 + 0.005);\nvTone = (0.78 + sort.y * 0.44) * gains[int(sort.x)];`)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(vec3(0.0, 0.8, 0.0) + normalize(vec3(eye.x - spot.x, 0.0, eye.z - spot.z)) * 0.5 + vec3(position.x, 0.0, 0.0));')
         .replace('#include <begin_vertex>', `vec2 toward = normalize(eye.xz - spot.xz);
 float away = distance(eye.xz, spot.xz), tall = spot.w * step(${(REAL - 4).toFixed(1)}, away) * step(away, ${REACH.toFixed(1)});
 vec3 transformed = vec3(spot.x + toward.y * position.x * wides[int(sort.x)] * tall, spot.y + position.y * tall - 0.15, spot.z - toward.x * position.x * wides[int(sort.x)] * tall);`);
-      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTone;').replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= vTone * 0.8; diffuseColor.a *= 1.25;');
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTone;').replace('#include <map_fragment>', '#include <map_fragment>\n// the picture has nothing, black, round its leaves: take that back out or every crown has a dark line round it\ndiffuseColor.rgb *= vTone * 0.66 / max(diffuseColor.a, 0.3); diffuseColor.a *= 1.25;');
     };
     this.cards = new THREE.Mesh(g, m);
     this.cards.frustumCulled = false; this.cards.receiveShadow = false; this.cards.name = 'far trees';
@@ -99,18 +100,19 @@ vec3 transformed = vec3(spot.x + toward.y * position.x * wides[int(sort.x)] * ta
   #grow(k, i, j, square) {
     const { tile, woods, planted } = square, list = [], n = tile.grid - 1, wide = Math.sqrt(woods.length), climate = tile.climate || { pine: 0.2, spruce: 0.5, birch: 0.1, palm: 0 };
     const y = (x, z) => { const c = Math.min(n - 0.001, (x - tile.x0) / tile.size * n), r = Math.min(n - 0.001, (z - tile.z0) / tile.size * n); return lie(tile.heights, tile.grid, c, r); };
-    const kind = (p, own) => { if (p > 1 - (own ? climate.palm : climate.wild ?? 0)) return PALM; if (p < climate.pine) return p < climate.pine * climate.spruce ? SPRUCE : PINE; const q = Math.floor(p * 977) % 10; return q < climate.birch * 10 ? BIRCH : q % 2 ? MAPLE : OAK; }, roads = this.world.fleet?.nav || this.nav;
+    const { south } = climate, kind = (p, own) => { if (south) { const a = own ? south.own : south.cyp, b = a + (own ? south.ownlob : south.lob), c = b + (own ? 0 : south.live); if (p < c) return p < a ? (own ? LIVEOAK : CYPRESS) : p < b ? LOBLOLLY : LIVEOAK; p = Math.min(0.999, h(Math.round(p * 1e6), 3, 5)); } if (p > 1 - (own ? climate.palm : climate.wild ?? 0)) return PALM; if (p < climate.pine) return p < climate.pine * climate.spruce ? SPRUCE : PINE; const q = Math.floor(p * 977) % 10; return q < climate.birch * 10 ? BIRCH : q % 2 ? MAPLE : OAK; }, roads = this.world.fleet?.nav || this.nav;
     for (let a = 0; a < CHUNK / STEP; a++) for (let b = 0; b < CHUNK / STEP; b++) {
       const gi = i * 12 + a, gj = j * 12 + b, x = i * CHUNK + (a + 0.1 + 0.8 * h(gi, gj, 1)) * STEP, z = j * CHUNK + (b + 0.1 + 0.8 * h(gi, gj, 2)) * STEP;
       if (x >= tile.x0 + tile.size || z >= tile.z0 + tile.size || x < tile.x0 || z < tile.z0) continue;
       const thick = woods[Math.min(wide - 1, Math.floor((z - tile.z0) / tile.size * wide)) * wide + Math.min(wide - 1, Math.floor((x - tile.x0) / tile.size * wide))] / 255;
       if (h(gi, gj, 3) > thick * 1.05 - 0.04) continue;
-      list.push([x, z, y(x, z), kind(h(gi >> 2, gj >> 2, 5) * 0.6 + h(gi, gj, 4) * 0.4), 9 + 8 * h(gi, gj, 6), h(gi, gj, 7)]);
+      const which = kind(h(gi >> 2, gj >> 2, 5) * 0.6 + h(gi, gj, 4) * 0.4);
+      list.push([x, z, y(x, z), which, (9 + 8 * h(gi, gj, 6)) * TALLER[which], h(gi, gj, 7)]);
     }
-    for (const [x, z, yy, size] of planted.get(k) || []) { const p = h(Math.round(x), Math.round(z), 8); list.push([x, z, yy, kind(p, true), 8.5 * size, h(Math.round(z), Math.round(x), 9)]); }
+    for (const [x, z, yy, size] of planted.get(k) || []) { const p = h(Math.round(x), Math.round(z), 8), which = size > 10 ? Math.floor(size / 10) - 1 : kind(p, true); list.push([x, z, yy, which, 8.5 * (size > 10 ? size % 10 * (0.88 + 0.24 * p) * (which === LIVEOAK ? 1.1 : 1) : size * TALLER[which]), h(Math.round(z), Math.round(x), 9), size > 10 ? 0.7 : 2.4]); }      // over ten: an orchard's, and the tens say which tree
     // nothing grows in the road or through a roof
     const kept = [];
-    for (const t of list) { const near = roads?.around(t[0], t[1], 16) || []; if (near.some((e) => this.#off(e, t[0], t[1]) < e.width / 2 + 2.4)) continue; if (this.homes?.covers(t[0], t[1])) continue; kept.push(t); }
+    for (const t of list) { const near = roads?.around(t[0], t[1], 16) || []; if (near.some((e) => this.#off(e, t[0], t[1]) < e.width / 2 + (t[6] ?? 2.4))) continue; if (this.homes?.covers(t[0], t[1])) continue; kept.push(t); }
     const c = { square, list: kept, i, j, from: null };
     this.chunks.set(k, c);
     this.#place(c);
@@ -169,7 +171,7 @@ vec3 transformed = vec3(spot.x + toward.y * position.x * wides[int(sort.x)] * ta
     while (this.todo?.length && performance.now() < until) { const [d, i, j] = this.todo.pop(), k = `${i},${j}`, s = this.#square((i + 0.5) * CHUNK, (j + 0.5) * CHUNK); if (s && !this.chunks.has(k)) { this.#grow(k, i, j, s); if (d < REAL + 20) this.stirred = true; } }
     if (!this.stirred && Math.hypot(at.x - this.seen?.x, at.z - this.seen?.z) < 6) return;
     this.stirred = false; (this.seen ||= new THREE.Vector3()).copy(at);
-    const lists = [[], [], [], [], [], []], hue = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), k = new THREE.Vector3();
+    const lists = TALLER.map(() => []), hue = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), k = new THREE.Vector3();
     for (const c of this.chunks.values()) if (gap(c.i, c.j) < REAL + 2) for (const t of c.list) { const d = Math.hypot(t[0] - at.x, t[1] - at.z); if (d < REAL + 2) lists[t[3]].push([d, t]); }
     this.#trunks(at, lists);
     this.kinds.forEach(({ parts, tall }, n) => {

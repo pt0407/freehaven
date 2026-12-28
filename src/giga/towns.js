@@ -7,12 +7,17 @@ import { DRIVE, REGIONS } from '../homes/library.js';
 import { Junctions, straighten, ramps, EASE } from './junctions.js';
 import { readDown } from './decks.js';
 
-const GRID = { grid: [200, 100, 8], old: [150, 92, 52], sprawl: [232, 108, 66], hills: [170, 96, 44], beach: [200, 100, 10], delta: [180, 96, 40], town: [176, 104, 12] };
+const GRID = { grid: [200, 100, 8], old: [150, 92, 52], sprawl: [232, 108, 66], hills: [170, 96, 44], beach: [200, 100, 10], delta: [180, 96, 40], ward: [112, 96, 34], town: [176, 104, 12] };
+const SOUTH = { trees: ['Oak', 'Magnolia', 'Pecan', 'Pine', 'Peachtree', 'Dogwood', 'Hickory', 'Sweetgum', 'Cedar', 'Poplar', 'Azalea', 'Camellia', 'Walnut', 'Mimosa', 'Holly', 'Sycamore', 'Cherokee', 'Myrtle', 'Willow', 'Laurel'], middle: ['Court', 'Church', 'College', 'Broad', 'Jackson', 'Jefferson', 'Depot', 'Lee', 'Forsyth', 'Commerce'],
+  people: ['Oglethorpe', 'Troup', 'Pulaski', 'Crawford', 'Washington', 'Gwinnett', 'Hall', 'Walton', 'Early', 'Jackson', 'Baldwin', 'Clayton', 'Carver', 'Abernathy', 'Clarke', 'Lamar', 'Greene', 'Habersham', 'Telfair', 'Bacon'] };
+// Savannah's squares, row by row: which street each row lies below, and from the west
+const WARDS = new Map([[1, 'Franklin,Ellis,Johnson,Reynolds,Warren'], [4, 'Liberty,Telfair,Wright,Oglethorpe,Columbia'], [7, 'Elbert,Orleans,Chippewa,Crawford,=Colonial Park'], [9, ',Pulaski,Madison,Lafayette,Troup'], [11, ',Chatham,Monterey,Calhoun,Whitefield']].map(([j, s]) => [j, s.split(',')]));
 const TREES = ['Oak', 'Maple', 'Elm', 'Pine', 'Cedar', 'Walnut', 'Chestnut', 'Birch', 'Spruce', 'Willow', 'Ash', 'Cherry', 'Poplar', 'Magnolia', 'Laurel', 'Hickory', 'Sycamore', 'Linden', 'Dogwood', 'Juniper'];
 const PEOPLE = ['Washington', 'Jefferson', 'Lincoln', 'Franklin', 'Madison', 'Jackson', 'Monroe', 'Adams', 'Grant', 'Harrison', 'Douglas', 'Sherman', 'Clinton', 'Hamilton', 'Marshall', 'Warren', 'Greene', 'Wayne', 'Perry', 'Lafayette'];
 const nth = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
 const WIDTHS = [30, 11.5, 8.4];           // interstate, highway, country road
 
+const TANKS = new Set(['NY', 'IL']);      // where a roof has a wooden water tank
 export class Towns {
   // `exits` are the baked junctions (junctions.js)
   constructor(giga, land, library, real = () => false, { exits = [], forks = [], downs = [] } = {}) {
@@ -22,12 +27,15 @@ export class Towns {
     this.states = giga.states;
     this.places = [];
     this.index = new Map();
-    const region = (n) => REGIONS[giga.states[n].id] || 'midwest';
+    this.deep = giga.states.findIndex((s) => s.id === 'GA');
     for (const c of giga.cities) {
       const state = giga.states.findIndex((s) => s.id === c.state);
-      this.#file({ name: c.name, city: true, kind: c.kind, x: c.x * 1000, z: c.z * 1000, r: c.r * 1000, pop: c.pop, state, region: region(state), core: 320 + 10.5 * Math.sqrt(c.pop), peak: 34 + 2.5 * Math.sqrt(c.pop) });
+      this.#file({ name: c.name, city: true, kind: c.kind, x: c.x * 1000, z: c.z * 1000, r: c.r * 1000, pop: c.pop, state, region: this.region(state, c.x * 1000, c.z * 1000), core: 320 + 10.5 * Math.sqrt(c.pop), peak: c.peak || 34 + 2.5 * Math.sqrt(c.pop), turn: c.turn, names: c.names,
+        // the other skylines a big one has: [name, x, z, core, height]
+        centres: c.centres?.map(([name, x, z, core, peak]) => ({ name, u: x * 1000, v: z * 1000, x: (c.x + x) * 1000, z: (c.z + z) * 1000, core, peak })) });
     }
-    for (const [name, x, z, pop, state] of giga.towns) this.#file({ name, kind: 'town', x: x * 1000, z: z * 1000, r: Math.min(2700, 300 + 460 * Math.sqrt(pop)), pop, state, region: region(state), core: Math.min(340, 95 + 14 * pop), peak: 9 });
+    // `sort` s has a courthouse on its square; `turn` is which way its main street runs
+    for (const [name, x, z, pop, state, sort, turn] of giga.towns) this.#file({ name, kind: 'town', x: x * 1000, z: z * 1000, r: Math.min(2700, 300 + 460 * Math.sqrt(pop)), pop, state, region: this.region(state, x * 1000, z * 1000), core: Math.max(sort === 's' ? 190 : 0, Math.min(340, 95 + 14 * pop)), peak: 9, sort, turn });
     // the highways, filed by where they run
     this.roads = giga.roads.map(([name, kind, flat], id) => ({ id, name: kind ? name : name.replace('I-', 'INTERSTATE '), kind, width: WIDTHS[kind], flat }));
     this.ways = new Map();
@@ -55,6 +63,22 @@ export class Towns {
       if (p && p.turn == null) p.turn = Math.atan2(qz - z, qx - x);
     }
     for (const p of this.places) { p.turn ??= p.city && p.kind !== 'old' ? 0 : chance(Math.round(p.x), Math.round(p.z), 3) * 3; p.seed = (Math.round(p.x) * 31 + Math.round(p.z)) | 0; p.cos = Math.cos(p.turn); p.sin = Math.sin(p.turn); [p.bu, p.bv, p.bend] = GRID[p.kind]; p.nodes = new Map(); }
+  }
+
+  // what people build there: by the state, and in Georgia by the lie of the land too
+  region(state, x, z) {
+    if (state !== this.deep) return REGIONS[this.states[state].id] || 'midwest';
+    const a = this.land.at(x, z, {}); return a.sea < 42 ? 'lowcountry' : a.amp > 200 || (a.amp > 40 && a.y > 430) ? 'highland' : 'georgia';
+  }
+  // how far a spot is from a middle of a city, as if it had only the one
+  #from(p, x, z) { let d = Math.hypot(x - p.x, z - p.z), peak = p.peak; for (const c of p.centres || []) { const q = Math.hypot(x - c.x, z - c.z) * p.core / c.core; if (q < d) { d = q; peak = c.peak; } } this.peak = peak; return d; }
+  #main(p, way, line) { return p.kind === 'ward' ? (way ? (line + 5) % 7 === 0 : line % 8 === 0) : p.city ? line % (way ? 4 : 6) === 0 : line === 0; }
+
+  // a block that nobody built on: a square, the courthouse green, a big park. null if none
+  green(p, i, j) {
+    if (p.kind === 'ward') { if (j >= 12 && j < 16 && (i === 0 || i === -1)) return { sort: 'park', name: 'Forsyth Park' }; if (i % 2 || i < -4 || i > 4) return null; const n = WARDS.get(j)?.[(i + 4) / 2]; return n ? { sort: n[0] === '=' ? 'graves' : 'ward', name: n[0] === '=' ? n.slice(1) : `${n} Square` } : null; }
+    if (p.sort === 's') return i === 0 && j === 0 ? { sort: 'court', name: `${p.name} Square` } : null;
+    return null;
   }
 
   #file(p) {
@@ -110,13 +134,14 @@ export class Towns {
     if (had) return had;
     if (p.nodes.size > 30000) p.nodes.clear();
     let u = i * p.bu, v = j * p.bv;
-    const d = Math.hypot(u, v), bend = p.bend * step(p.core * 0.8, p.core * 0.8 + 700, d) + (p.kind === 'old' ? 16 : 0);
+    const far = Math.hypot(u, v); let d = far; for (const c of p.centres || []) d = Math.min(d, Math.hypot(u - c.u, v - c.v) * p.core / c.core);
+    const bend = p.bend * step(p.core * 0.8, p.core * 0.8 + 700, d) + (p.kind === 'old' ? 16 : 0);
     const du = noise(u / 940, v / 940, p.seed) * bend, dv = noise(u / 940 + 7.3, v / 940, p.seed + 1) * bend;
     u += du; v += dv;
     const x = p.x + p.cos * u - p.sin * v, z = p.z + p.sin * u + p.cos * v;
     // built up out to a ragged edge, more broken the further out
-    const a = Math.atan2(v, u), edge = p.r * (0.8 + 0.3 * noise(Math.cos(a) * 1.7 + 5, Math.sin(a) * 1.7, p.seed + 2)), t = d / edge;
-    let inside = t < 1 && (!p.city || t < 0.55 || noise(x / 3400, z / 3400, 5) > mix(-1, 0.25, (t - 0.55) / 0.45)) && !this.real(x, z);
+    const a = Math.atan2(v, u), edge = p.r * (0.8 + 0.3 * noise(Math.cos(a) * 1.7 + 5, Math.sin(a) * 1.7, p.seed + 2)), t = far / edge;
+    let inside = (t < 1 || (p.centres && d < p.core * 2.2)) && (!p.city || t < 0.55 || d < p.core * 3 || noise(x / 3400, z / 3400, 5) > mix(-1, 0.25, (t - 0.55) / 0.45)) && !this.real(x, z);
     let y = 0;
     if (inside) { const s = this.land.at(x, z, {}); y = s.y; inside = s.water == null && y > 1.5 && s.sea > 0.05 && s.amp < 420; }
     const node = { x, z, y, d, t, inside };
@@ -128,12 +153,27 @@ export class Towns {
   street(p, i, j, way) {
     const a = this.corner(p, i, j), b = way ? this.corner(p, i, j + 1) : this.corner(p, i + 1, j);
     if (!a.inside || !b.inside || Math.abs(a.y - b.y) > 34) return null;
-    const line = way ? i : j, main = p.city ? line % (way ? 4 : 6) === 0 : line === 0, out = a.d > p.core * 1.6;
+    const line = way ? i : j, main = this.#main(p, way, line), out = a.d > p.core * 1.6;
     if (!main && out && chance(i * 2 + way, j, p.seed) < (way ? 0.3 : 0.05)) return null;
     const width = main ? (p.city ? 20 : 13) : a.d < p.core ? 14 : p.city && a.d < p.core * 3 ? 11 : 9.4;
-    const n = Math.abs(line), name = way ? `${main && p.city ? 'N ' : ''}${line ? TREES[(n * 7 + (line < 0 ? 3 : 0) + p.seed % 7 + 7) % 20] : 'Center'} ${main ? 'Ave' : n % 3 ? 'St' : 'Ln'}`
-      : line === 0 ? 'Main St' : main ? `${PEOPLE[(n / 6 * 3 + (line < 0 ? 1 : 0) + Math.abs(p.seed)) % 20]} Blvd` : `${line < 0 ? 'S ' : ''}${nth(n)} St`;
+    // round Forsyth Park, and nothing through it
+    if (p.kind === 'ward' && ((way && i === 0 && j >= 12 && j < 16) || (!way && (i === 0 || i === -1) && j > 12 && j < 16))) return null;
+    const south = p.state === this.deep && SOUTH, n = Math.abs(line), name = p.names?.[way ? 'v' : 'h']?.[line] || (south ? this.#southern(p, way, line, main, n, south) : way ? `${main && p.city ? 'N ' : ''}${line ? TREES[(n * 7 + (line < 0 ? 3 : 0) + p.seed % 7 + 7) % 20] : 'Center'} ${main ? 'Ave' : n % 3 ? 'St' : 'Ln'}`
+      : line === 0 ? 'Main St' : main ? `${PEOPLE[(n / 6 * 3 + (line < 0 ? 1 : 0) + Math.abs(p.seed)) % 20]} Blvd` : `${line < 0 ? 'S ' : ''}${nth(n)} St`);
     return { a, b, width, main, name, walk: a.d < p.core * 1.3 ? 4.2 : 2.2 };
+  }
+
+  // what a Georgia town plants along its pavements, as the tens of a tree's size (woods.js):
+  // live oaks and palms by the sea, willow oaks and maples elsewhere
+  #shade(p, r1, r2) { return p.state !== this.deep ? 0 : p.region === 'lowcountry' ? (r1 < 0.72 ? 70 : r1 < 0.86 ? 30 : 40) : r2 < 0.66 ? 40 : 10; }
+
+  // the names a Georgia town gives its streets
+  #southern(p, way, line, main, n, { trees, middle, people }) {
+    const s = Math.abs(p.seed);
+    if (way) return line === 0 ? `${middle[s % 10]} St` : main ? `${people[(n * 3 + s + (line < 0 ? 7 : 0)) % 20]} Ave` : `${trees[(n * 7 + (line < 0 ? 3 : 0) + s % 7) % 20]} ${n % 3 ? 'St' : 'Ln'}`;
+    if (line === 0) return s % 5 ? 'Main St' : 'Broad St';
+    if (Math.abs(line) === 1 && !p.city) return line > 0 ? 'Martin Luther King Jr Dr' : `${middle[(s + 3) % 10]} St`;
+    return main ? `${people[(n / 3 + s + (line < 0 ? 9 : 0)) % 20 | 0]} ${n % 4 ? 'Rd' : 'Blvd'}` : n % 2 ? `${people[(n * 5 + s) % 20]} St` : `${line < 0 ? 'N ' : ''}${nth(n)} St`;
   }
 
   // calls `street` and `block` for each whose middle lies in the square
@@ -165,7 +205,7 @@ export class Towns {
   // to its neighbours, the ground behind it, and the sort of street. `towers` are
   // planned one by one as the city's are, `trees` line the streets
   built(x0, z0, x1, z1, { towersOnly = false } = {}) {
-    const lots = [], towers = [], trees = [], lib = this.library;
+    const lots = [], towers = [], trees = [], greens = [], lib = this.library;
     const wide = new Lines(400);
     for (const { road, pts } of this.highways(x0, z0, x1, z1, 120)) for (let k = 1; k < pts.length; k++) wide.add(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1], 80, road);
     const over = this.junctions.near(x0, z0, x1, z1, 600).filter((j) => j.over);
@@ -178,12 +218,15 @@ export class Towns {
         const a = this.corner(p, i, j), b = this.corner(p, i + 1, j), c = this.corner(p, i + 1, j + 1), d = this.corner(p, i, j + 1);
         const mx = (a.x + b.x + c.x + d.x) / 4, mz = (a.z + b.z + c.z + d.z) / 4;
         if (mx < x0 || mx >= x1 || mz < z0 || mz >= z1 || !(a.inside && b.inside && c.inside && d.inside)) continue;
-        const from = Math.hypot(mx - p.x, mz - p.z), dice = chance(i, j, p.seed + 9);
+        const from = this.#from(p, mx, mz), peak = this.peak, wide1 = p.centres ? Math.hypot(mx - p.x, mz - p.z) : from, dice = chance(i, j, p.seed + 9);
         if (towersOnly && from > tall) continue;
-        if (dice < 0.03 && from > p.core * 0.4) { for (let n = 0; n < 26; n++) { const s = 0.12 + 0.76 * chance(i * 31 + n, j, p.seed + 4), t = 0.14 + 0.72 * chance(i, j * 31 + n, p.seed + 5); trees.push(mix(mix(a.x, b.x, s), mix(d.x, c.x, s), t), mix(mix(a.z, b.z, s), mix(d.z, c.z, s), t), 0.8 + chance(n, i, j) * 0.5); } continue; }
-        const works = p.city && from > tall && noise(mx / 2300, mz / 2300, 8) > 0.42;
+        const green = this.green(p, i, j); if (green) { if (!towersOnly) this.#green(p, green, [a, b, c, d], i, j, greens, trees, lots); continue; }
+        if (dice < 0.03 && from > p.core * 0.4) { for (let n = 0; n < 26; n++) { const s = 0.12 + 0.76 * chance(i * 31 + n, j, p.seed + 4), t = 0.14 + 0.72 * chance(i, j * 31 + n, p.seed + 5); trees.push(mix(mix(a.x, b.x, s), mix(d.x, c.x, s), t), mix(mix(a.z, b.z, s), mix(d.z, c.z, s), t), (p.city ? this.#shade(p, chance(n, i, j + 9), chance(n, i + 9, j)) : 0) + 0.8 + chance(n, i, j) * 0.5); } continue; }
+        const works = p.city && from > tall && p.kind !== 'ward' && noise(mx / 2300, mz / 2300, 8) > 0.42;
         const top = this.street(p, i, j, 0), low = this.street(p, i, j + 1, 0), left = this.street(p, i, j, 1), right = this.street(p, i + 1, j, 1);
-        if (p.city && from < tall && (from < p.core || chance(i, j, p.seed + 10) < 0.55)) { this.#parcels(p, towers, [a, b, c, d], [top, right, low, left], from, i, j, clear); continue; }
+        // old Savannah: shops along three streets, and row houses with their steps on the pavement
+        const ward = p.kind === 'ward' && from < tall, trading = ward && [top, low].some((s) => s && /^(River|Bay|Congress|Broughton) St/.test(s.name));
+        if (p.city && from < tall && (ward ? trading : from < p.core || chance(i, j, p.seed + 10) < 0.55)) { this.#parcels(p, towers, [a, b, c, d], [top, right, low, left], from, i, j, clear, peak, towersOnly ? null : trees); continue; }
         if (towersOnly) continue;
         // both long sides of the block: from `s` to `e`, looking out at the street
         const sides = [[a, b, top], [c, d, low]];
@@ -192,16 +235,17 @@ export class Towns {
           if (!street || filled) return;
           const L = Math.hypot(e.x - s.x, e.z - s.z), tx = (e.x - s.x) / L, tz = (e.z - s.z) / L, nx = tz, nz = -tx, yaw = Math.atan2(nx, nz);      // n points to the street
           const deep = p.bv / 2, half = street.width / 2 + street.walk, end = (side ? left : right), start = (side ? right : left), key = i * 977 + side;
-          const inner = p.city ? from < p.r * 0.24 : from < p.r * 0.45, shops = !p.city && from < p.core && street.main;
-          const trade = street.main && p.city && chance(key, j, p.seed + 11) < (p.kind === 'sprawl' ? 0.82 : 0.6) || (!p.city && street.main && from > p.core && from < p.core + 420 && p.pop > 0.7 && chance(key, j, p.seed + 11) < 0.7);
-          let at = (start ? start.width / 2 + start.walk : 2) + (shops ? 1 : 4), stop = L - (end ? end.width / 2 + end.walk : 2) - (shops ? 1 : 4);
+          const inner = ward || (p.city ? wide1 < p.r * 0.24 : from < p.r * 0.45), shops = !p.city && from < p.core && (street.main || (p.sort === 's' && i === 0 && ((j === 1 && !side) || j === -1)));
+          const trade = !ward && street.main && p.city && chance(key, j, p.seed + 11) < (p.kind === 'sprawl' ? 0.82 : 0.6) || (!p.city && street.main && from > p.core && from < p.core + 420 && p.pop > 0.7 && chance(key, j, p.seed + 11) < 0.7);
+          let at = (start ? start.width / 2 + start.walk : 2) + (shops || ward ? 1 : 4), stop = L - (end ? end.width / 2 + end.walk : 2) - (shops || ward ? 1 : 4);
           for (let n = 0; n < 24 && at < stop - 7; n++) {
             const r1 = chance(key * 37 + n, j, p.seed + 12), r2 = chance(key * 37 + n, j, p.seed + 13), r3 = chance(key * 37 + n, j, p.seed + 14);
             let id = null, back = DRIVE, gap = 0;
-            if (shops) { id = lib.of.store[Math.floor(r1 * lib.of.store.length)]; back = 0.15; if (r2 < 0.06) { at += 9; continue; } }
+            if (shops) { const alps = p.name === 'Helen' && p.state === this.deep && lib.of.alpine, list = alps || lib.of.store; id = list[Math.floor(r1 * list.length)]; back = alps ? 0.5 : 0.15; if (alps) gap = 1.4; if (r2 < 0.06) { at += 9; continue; } }
             else if (works) { id = lib.of[r1 < 0.8 ? 'warehouse' : 'bigbox'][Math.floor(r2 * 2)]; back = 16; gap = 14; }
             else if (trade) { id = !p.city || r3 < 0.93 ? lib.choose('strip', p.region, r1, r2) : lib.of.bigbox[0]; back = 21; gap = 9; }
-            else if (r3 < 0.012) { id = lib.of.church[Math.floor(r1 * lib.of.church.length)]; back = 9; gap = 12; }
+            else if (r3 < 0.012 && !ward) { id = lib.choose('church', p.region, r2, r1); back = 9; gap = 12; }
+            else if (ward) { id = lib.choose('ward', p.region, r1, r2); back = 3.95; gap = lib.list[id].party ? (r3 < 0.13 ? 3.4 : 0.04) : 3; }
             else { id = lib.choose(inner ? 'inner' : 'suburb', p.region, r1, r2); back = inner ? 5.2 : DRIVE + (r3 < 0.2 ? 1.6 : 0); gap = inner ? 3.4 + r3 * 2.4 : 7 + r3 * 7; }
             let m = lib.list[id];
             // too long for what is left of the block: something smaller
@@ -210,32 +254,61 @@ export class Towns {
             at += m.wide + gap;
             if (!clear(x, z, Math.hypot(m.wide, m.d) / 2)) continue;
             if (half + back + m.d > deep - 2) filled = true;
-            lots.push(x, z, yaw, id, r2 * 0.61 + r3 * 0.39, back, gap, Math.max(0, deep - half - back - m.d), shops ? 2 : works ? 4 : trade ? 3 : m.kind === 'church' ? 5 : inner ? 1 : 0);
-            if (!shops && !trade && !works && r3 < 0.7) { const q = s0 + (r1 - 0.5) * m.wide, o = half + 2.4 + r2 * 2; trees.push(s.x + tx * q - nx * o, s.z + tz * q - nz * o, 0.75 + r3 * 0.55); if (r2 < 0.55) trees.push(s.x + tx * (s0 + 3) - nx * (out + m.d / 2 + 7), s.z + tz * (s0 + 3) - nz * (out + m.d / 2 + 7), 0.9 + r1 * 0.5); }
+            lots.push(x, z, yaw, id, r2 * 0.61 + r3 * 0.39, back, gap, Math.max(0, deep - half - back - m.d), shops ? 2 : works ? 4 : trade ? 3 : m.recipe.use === 'church' ? 5 : inner ? 1 : 0);
+            if (!shops && !trade && !works && r3 < 0.7) { const q = s0 + (r1 - 0.5) * m.wide, o = ward ? half - 1.7 : half + 2.4 + r2 * 2; trees.push(s.x + tx * q - nx * o, s.z + tz * q - nz * o, this.#shade(p, r1, r2) + 0.75 + r3 * 0.55); if (r2 < 0.55) trees.push(s.x + tx * (s0 + 3) - nx * (out + m.d / 2 + 7), s.z + tz * (s0 + 3) - nz * (out + m.d / 2 + 7), 0.9 + r1 * 0.5); }
           }
         });
       }
     }
     if (!towersOnly) this.#farms(lots, trees, x0, z0, x1, z1);
-    return { lots, towers, trees, clear };
+    return { lots, towers, trees, clear, greens };
+  }
+
+  // what grows and stands on a green block. forge/place.js puts the benches, paths and bronze men
+  #green(p, green, [a, b, c, d], i, j, greens, trees, lots) {
+    const top = this.street(p, i, j, 0), low = this.street(p, i, j + 1, 0), left = this.street(p, i, j, 1), right = this.street(p, i + 1, j, 1), set = (s) => (s ? s.width / 2 + s.walk : 0.5);
+    const L = Math.hypot(b.x - a.x, b.z - a.z), D = Math.hypot(d.x - a.x, d.z - a.z), s0 = set(left) / L, s1 = 1 - set(right) / L, t0 = set(top) / D, t1 = 1 - set(low) / D, at = (s, t) => [mix(mix(a.x, b.x, s), mix(d.x, c.x, s), t), mix(mix(a.z, b.z, s), mix(d.z, c.z, s), t)];
+    const [x, z] = at((s0 + s1) / 2, (t0 + t1) / 2), w = (s1 - s0) * L, h = (t1 - t0) * D, yaw = Math.atan2((b.z - a.z) / L, (b.x - a.x) / L), { sort, name } = green, spot = (u, v) => at(mix(s0, s1, u / w + 0.5), mix(t0, t1, v / h + 0.5));
+    greens.push({ x, z, w, h, yaw, sort, name, seed: Math.floor(chance(i, j, p.seed + 31) * 9999) });
+    const put = (u, v, k) => { const [q, r] = spot(u, v); trees.push(q, r, this.#shade(p, chance(i * 7 + u * 97, j, 61), chance(i, j * 7 + v * 97, 62)) + k); };
+    if (sort === 'court') {
+      // the courthouse in the middle, looking at Main Street, under old oaks
+      const id = this.library.of.courthouse?.[Math.floor(chance(i + 5, j, p.seed) * this.library.of.courthouse.length)];
+      if (id != null) lots.push(x, z, Math.atan2(a.x - d.x, a.z - d.z), id, chance(i, j + 3, p.seed), 14, 20, 10, 8);
+      for (const g of [-1, 1]) for (const v of [-0.36, 0.02, 0.38]) put(g * w * (v ? 0.4 : 0.44), v * h, 1.25 + 0.5 * chance(g + 2, Math.round(v * 9), p.seed + 33));
+      // and a broken row of them along the pavement front and back
+      for (const e of [-1, 1]) for (let u = -w / 2 + 20, n = 0; u < w / 2 - 18; u += 15, n++) if (Math.abs(u) > 7 && chance(n, e + 5, p.seed + 36) < 0.8) put(u + 5 * chance(n, e + 7, p.seed + 37), e * (h / 2 - 7.5), 1.0 + 0.6 * chance(n, e + 9, p.seed + 38)); return;
+    }
+    // rows of live oaks that meet overhead, clear of the middle
+    const gap = sort === 'park' ? 17 : 13.5, nu = Math.max(2, Math.round(w / gap)), nv = Math.max(2, Math.round(h / gap));
+    for (let m = 0; m < nu; m++) for (let n = 0; n < nv; n++) { const u = ((m + 0.5) / nu - 0.5) * w, v = ((n + 0.5) / nv - 0.5) * h, r = chance(i * 31 + m, j * 17 + n, p.seed + 34); if (Math.hypot(u, v) < 9 || Math.abs(u) < 2.6 || Math.abs(v) < 2.6 || r < (sort === 'graves' ? 0.45 : 0.12)) continue; put(u + (r - 0.5) * 3, v + (chance(m, n, p.seed + 35) - 0.5) * 3, 1.15 + r * 0.55); }
   }
 
   // the middle of a city: a block cut into parcels, taller toward the centre
-  #parcels(p, towers, [a, b, c, d], [top, right, low, left], from, i, j, clear) {
+  #parcels(p, towers, [a, b, c, d], [top, right, low, left], from, i, j, clear, peak = p.peak, trees = null) {
     const spot = (s, t) => [mix(mix(a.x, b.x, s), mix(d.x, c.x, s), t), mix(mix(a.z, b.z, s), mix(d.z, c.z, s), t)];
     const L = Math.hypot(b.x - a.x, b.z - a.z), D = Math.hypot(d.x - a.x, d.z - a.z), set = (s) => (s ? s.width / 2 + s.walk + 0.3 : 1.5);
     const s0 = set(left) / L, s1 = 1 - set(right) / L, t0 = set(top) / D, t1 = 1 - set(low) / D, rise = Math.max(0, 1 - from / (p.core * 1.15));
-    const many = Math.max(1, Math.round((s1 - s0) * L / (rise > 0.35 ? 44 : 30))), rows = rise > 0.6 && chance(i, j, p.seed + 20) < 0.4 ? 1 : 2;
+    const south = p.state === this.deep, small = p.kind === 'ward' ? 13 : south && rise < 0.62 && peak < 150 ? 17 : 0, many = Math.max(1, Math.round((s1 - s0) * L / (small || (rise > 0.35 ? 44 : 30)))), rows = rise > 0.6 && chance(i, j, p.seed + 20) < 0.4 ? 1 : 2;
+    // a tree every few yards along the kerb, most of them still standing
+    if (trees) [[a, b, top], [b, c, right], [c, d, low], [d, a, left]].forEach(([e, f, s], q) => {
+      if (!s || s.walk < 4.2) return;
+      const l = Math.hypot(f.x - e.x, f.z - e.z), tx = (f.x - e.x) / l, tz = (f.z - e.z) / l, o = s.width / 2 + 1.15, step = 11 + 6 * chance(i, j, p.seed + 40 + q), kind = this.#shade(p, chance(i, j, p.seed + 50 + q), chance(i, j, p.seed + 60 + q));
+      for (let g = o + 14, n = 0; g < l - o - 12; g += step, n++) if (chance(i * 31 + n, j * 17 + q, p.seed + 41) < 0.72) trees.push(e.x + tx * g - tz * o, e.z + tz * g + tx * o, kind + 0.62 + 0.3 * chance(i * 13 + n, j * 7 + q, p.seed + 42));
+    });
     for (let n = 0; n < many; n++) for (let m = 0; m < rows; m++) {
       const r = (k) => chance(i * 53 + n * 7 + m, j * 11 + k, p.seed + 21);
-      if (r(0) < 0.07) continue;           // a car park, for now
+      if (r(0) < 0.07) { if (trees) for (let k = 0; k < 7; k++) { const [x, z] = spot(mix(mix(s0, s1, n / many), mix(s0, s1, (n + 1) / many), 0.15 + 0.7 * r(30 + k)), mix(t0, t1, rows === 1 ? 0.1 + 0.8 * r(40 + k) : (m + 0.12 + 0.76 * r(40 + k)) / 2)); trees.push(x, z, this.#shade(p, r(50 + k), r(60 + k)) + 0.7 + 0.4 * r(70 + k)); } continue; }           // a green corner between them
       const gap = r(1) < 0.3 ? 2 / L : 0.02 / L, u0 = mix(s0, s1, n / many) + gap, u1 = mix(s0, s1, (n + 1) / many) - gap, v0 = rows === 1 ? t0 : m ? mix(t0, t1, 0.52) : t0, v1 = rows === 1 ? t1 : m ? t1 : mix(t0, t1, 0.48);
       const ring = [spot(u0, v0), spot(u1, v0), spot(u1, v1), spot(u0, v1)], x = (ring[0][0] + ring[2][0]) / 2, z = (ring[0][1] + ring[2][1]) / 2;
       if (!clear(x, z, 24)) continue;
-      const tall = 10 + 12 * r(2) + p.peak * rise ** 1.3 * (0.25 + 1.15 * r(3) ** 2.2) + (rise > 0.72 && r(4) < 0.12 ? p.peak * 0.7 : 0), floors = Math.max(2, Math.round(tall / 3.5));
-      const old = p.kind === 'old' || p.kind === 'delta', style = floors > 14 ? [7, 8, 7, 6, 3][Math.floor(r(5) * 5)] : floors > 7 ? [6, 8, 3, 0, 7][Math.floor(r(5) * 5)] : [0, 1, 4, old ? 5 : 6, 9][Math.floor(r(5) * 5)];
-      const tone = [[150, 84, 66], [176, 160, 134], [196, 188, 170], [128, 72, 58], [146, 150, 152], [108, 116, 126], [204, 196, 178]][Math.floor(r(6) * 7)];
-      towers.push({ ring, height: floors * 3.5 + 1, floors, style: style | (floors < 9 && r(7) < 0.7 ? 128 : 0), rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
+      const tall = small ? 7.4 + 8.5 * r(2) + (r(3) > 0.965 ? peak : 0) : 10 + 12 * r(2) + peak * rise ** 1.3 * (0.25 + 1.15 * r(3) ** 2.2) + (rise > 0.72 && r(4) < 0.12 ? peak * 0.7 : 0), floors = Math.max(2, Math.round(tall / 3.5));
+      const old = p.kind === 'old' || p.kind === 'delta' || p.kind === 'ward', style = (TANKS.has(this.states[p.state]?.id) ? 0 : 64) | (floors > 14 ? [7, 8, 7, 6, 3][Math.floor(r(5) * 5)] : floors > 7 ? [6, 8, 3, 0, 7][Math.floor(r(5) * 5)] : [0, 1, 4, old ? 5 : 6, 9][Math.floor(r(5) * 5)]);
+      const tone = [[150, 84, 66], [176, 160, 134], [196, 188, 170], [128, 72, 58], [146, 150, 152], [108, 116, 126], [204, 196, 178]][floors > 15 || (style & 63) > 5 ? [1, 2, 4, 5, 5, 6, 4][Math.floor(r(6) * 7)] : Math.floor(r(6) * 7)];
+      // the tallest step in toward the top
+      if (floors > 36 && r(9) < 0.75) for (const [k, up] of [[0.86, 0.9], [0.66, 1]]) towers.push({ ring: ring.map(([a, b]) => [mix(x, a, k), mix(z, b, k)]), height: Math.round(floors * up) * 3.5 + 1, floors: Math.round(floors * up), style, rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
+      const top1 = floors > 36 && r(9) < 0.75 ? Math.round(floors * 0.78) : floors;
+      towers.push({ ring, height: top1 * 3.5 + 1, floors: top1, style: style | (r(7) < (floors < 9 ? 0.7 : 0.6) ? 128 : 0), rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
     }
   }
 
@@ -254,7 +327,7 @@ export class Towns {
         const s = this.land.at(x, z, {});
         if (s.water != null || s.y < 2.5 || s.wet < 0.12 || s.amp > 900 || r(3) > 0.35 + s.wet) continue;
         if (this.junctions.near(x, z, x, z, 290).some((j) => j.over && Math.hypot(j.x - x, j.z - z) < 290) || this.near(x, z, 60).some((p) => Math.hypot(p.x - x, p.z - z) < (p.city ? p.r * 0.95 : p.r * 1.02))) continue;
-        const state = this.states[this.land.state(x, z)], region = REGIONS[state.id] || 'midwest', yaw = Math.atan2(-nx, -nz);
+        const region = this.region(this.land.state(x, z), x, z), yaw = Math.atan2(-nx, -nz);
         const id = lib.choose('rural', region, r(4), r(5));
         lots.push(x, z, yaw, id, r(6), off - lib.list[id].d / 2 - road.width / 2, 34, 30, 6);
         for (let n = 0; n < 5; n++) { const a = r(10 + n) * 6.283, q = 13 + r(20 + n) * 14; trees.push(x + Math.cos(a) * q, z + Math.sin(a) * q, 0.9 + r(30 + n) * 0.6); }

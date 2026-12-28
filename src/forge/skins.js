@@ -14,6 +14,7 @@ export function skins({ solid, sprays }) {
 
 export function hardMaterial(set, night) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 1 });
+  m.defines.USE_COLOR_ALPHA = '';      // four numbers to a colour, even before the first model is in the batch
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { paintMap: { value: set.paint }, reliefMap: { value: set.relief }, tile: { value: set.tile }, night });
     shader.vertexShader = shader.vertexShader
@@ -73,6 +74,7 @@ if (skin == ${SKIN.WATER}) totalEmissiveRadiance += vColor.rgb * night * 0.85 * 
 
 export function leafMaterial(set) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.68, alphaTest: 0.38 });
+  m.defines.USE_COLOR_ALPHA = '';      // four numbers to a colour, even before the first model is in the batch
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { leafMap: { value: set.leaves }, wind: WIND });
     shader.vertexShader = shader.vertexShader

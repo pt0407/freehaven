@@ -7,6 +7,8 @@ const pick = (range, r) => (Array.isArray(range) ? range[0] + (range[1] - range[
 export const DRIVE = 7;        // metres from a front wall to the pavement
 export const REGIONS = { NY: 'east', MA: 'east', NE: 'east', CT: 'east', NJ: 'east', PA: 'east', VA: 'east', GA: 'south', NC: 'south', TN: 'south', AL: 'south', LA: 'south', FL: 'sun', IL: 'midwest', OH: 'midwest', MI: 'midwest', WI: 'midwest', MN: 'midwest', MO: 'midwest', KS: 'midwest', TX: 'sun', CO: 'west', MT: 'west', OR: 'west', WA: 'west', CA: 'sun', NV: 'sun' };
 
+const LIKE = { georgia: 'south', lowcountry: 'south', highland: 'south' };
+
 export class Library {
   constructor(recipes) {
     this.recipes = recipes;
@@ -19,7 +21,7 @@ export class Library {
         const w = +pick(r.w, t).toFixed(2), d = +pick(r.d, roll(seed, 2)).toFixed(2), floors = Math.round(pick(r.floors, i % 2)), high = r.high || 2.75;
         const garage = has('garage', 5) ? 6.4 : 0, wing = has('wing', 6) ? 5.2 : 0;
         const roof = { ...r.roof, pitch: pick(r.roof.pitch ?? 0, roll(seed, 3)), metal: roll(seed, 4) < (r.roof.metal || 0), clay: !!r.roof.clay };
-        const base = r.lot || r.front === 'shop' || r.plan === 'open' ? 0.16 : r.plan === 'strip' ? 0.7 : 0.5, eave = base + floors * high + (roof.type === 'flat' ? 0.7 : 0.25);
+        const base = r.base ? r.base : r.lot || r.front === 'shop' || r.plan === 'open' ? 0.16 : r.plan === 'strip' ? 0.7 : 0.5, eave = base + floors * high + (roof.type === 'flat' ? 0.7 : 0.25);
         const span = roof.front ? w : d, rise = roof.type === 'flat' ? 0 : roof.type === 'gambrel' ? w * 0.36 : span / 2 * roof.pitch;
         this.of[kind].push(this.list.length);
         this.list.push({ id: this.list.length, kind, i, seed, recipe: r, w, d, floors, high, base, eave, rise, roof, garage, wing, flip: roll(seed, 7) < 0.5,
@@ -32,7 +34,7 @@ export class Library {
 
   // one of a mix, by a number from 0 to 1
   choose(zone, region, a, b) {
-    const mix = this.recipes.mix[zone][region] || this.recipes.mix[zone].east;
+    const mix = this.recipes.mix[zone][region] || this.recipes.mix[zone][LIKE[region]] || this.recipes.mix[zone].east;
     let all = 0;
     for (const k in mix) all += mix[k];
     let at = a * all;
@@ -44,6 +46,6 @@ export class Library {
   colours(model, r) {
     const R = this.recipes, w = model.recipe.wall, list = model.recipe.dye || (w === 'brick' ? R.brick : w === 'stucco' ? R.stucco : w === 'log' ? [[132, 96, 66], [112, 82, 60], [146, 112, 82]] : R.siding);
     const roofs = model.roof.clay ? R.clay : R.roofs;
-    return { wall: list[Math.floor(r * list.length) % list.length], roof: roofs[Math.floor(r * 7919) % roofs.length], accent: R.accents[Math.floor(r * 104729) % R.accents.length] };
+    return { wall: list[Math.floor(r * list.length) % list.length], roof: roofs[Math.floor(r * 7919) % roofs.length], accent: (model.recipe.accents || R.accents)[Math.floor(r * 104729) % (model.recipe.accents || R.accents).length] };
   }
 }

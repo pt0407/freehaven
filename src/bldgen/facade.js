@@ -479,6 +479,8 @@ function curtainWall(c, w) {
   }
   row(c, 0, 0.35, [], dark, M.PAINT);
   row(c, ground - 0.55, ground - 0.3, [], dark, M.PAINT);
+  // the glass stands a little behind them: close the slot over and under it
+  S.box(f, 0, L, ground - 0.55, ground - 0.3, -0.07, 0, dark, M.PAINT, 'b'); S.box(f, 0, L, 0, 0.35, -0.07, 0, dark, M.PAINT, 't');
   if (door != null) {
     for (const a of [door - 1.0, door + 0.02]) {
       c.out.glass.add(f, a, a + 0.98, 0.15, 2.6, -0.05, 0.1, 3.6, s.seed, 3);
@@ -534,7 +536,8 @@ function roof(c, plan) {
     return null;
   };
   const yaw = plan.yaw;
-  if (s.h > 19 && c.r() < (s.h > 27 ? 0.9 : 0.35)) {
+  // the wooden tanks are New York's and Chicago's; `dry` elsewhere (giga/towns.js)
+  if (s.h > 19 && !s.dry && c.r() < (s.h > 27 ? 0.9 : 0.35)) {
     const p = find(2.1);
     if (p) {
       const [x, z] = p, wood = shade([0.16, 0.1, 0.065], 0.7 + c.r() * 0.6), iron = [0.03, 0.03, 0.033];

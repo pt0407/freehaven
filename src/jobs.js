@@ -10,7 +10,7 @@ const START = [
   { id: 'race', name: 'STREET RACE', colour: 0xffcf3f, letter: 'R', place: 'garage', car: true, about: 'Beat the clock round the Village' },
   { id: 'courier', name: 'COURIER RUN', colour: 0x46c8ff, letter: 'C', place: 'pawn', car: true, about: 'Five drops, more money each time' },
   { id: 'wreck', name: 'WRECKING SPREE', colour: 0xff5436, letter: 'W', place: 'gym', car: false, about: 'Blow up as many cars as you can' },
-  { id: 'crew', name: 'CLEAN SLATE CREW', colour: 0xb86bff, letter: 'F', place: 'park', car: false, about: 'Four waves of Sable’s movers' },
+  { id: 'crew', name: 'CLEAN SLATE CREW', colour: 0xb86bff, letter: 'F', place: 'park', car: false, about: 'Four waves of a crew that wants the block' },
 ];
 const RAMPS = [['home', 70], ['garage', -60], ['pawn', 80], ['square', 40], ['movers', 0], ['convoy', 0]];
 

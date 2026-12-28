@@ -51,7 +51,7 @@ const PLAINLY = { power: 1, top: 1, side: 1, brake: 1, grip: 1, turn: 1, lean: 1
 // how often each is met: a lot of cabs, this being New York
 const TRAFFIC = [...Object.keys(MODELS).map((k) => [k, MODELS[k].weight]), ['taxi', 15], ['ambulance', 0.6], ['icecream', 0.5]];
 // and away from it hardly a cab; the further out, the more pickups
-const OUT = [['downtown', { taxi: 0.25 }], ['town', { taxi: 0.04, transit: 0.4, pickup: 2.2, 'family SUV': 1.6, 'delivery van': 1.2 }], ['country', { taxi: 0, transit: 0, pickup: 5, 'off-roader': 2.4, 'family SUV': 1.6, supercar: 0.15, 'grand tourer': 0.3, 'sports car': 0.3, 'electric hypercar': 0.1, 'luxury saloon': 0.2, 'city car': 0.4, 'classic muscle': 2, icecream: 0 }]];
+const OUT = [['downtown', { taxi: 0.1 }], ['town', { taxi: 0.04, transit: 0.4, pickup: 2.2, 'family SUV': 1.6, 'delivery van': 1.2 }], ['country', { taxi: 0, transit: 0, pickup: 5, 'off-roader': 2.4, 'family SUV': 1.6, supercar: 0.15, 'grand tourer': 0.3, 'sports car': 0.3, 'electric hypercar': 0.1, 'luxury saloon': 0.2, 'city car': 0.4, 'classic muscle': 2, icecream: 0 }]];
 const MIXES = Object.fromEntries(OUT.map(([place, more]) => [place, TRAFFIC.map(([k, w]) => [k, w * (more[k] ?? more[MODELS[k]?.class] ?? 1)])]));
 const mixAt = (x, z) => { const out = abroad.at?.(x, z); return !out ? TRAFFIC : MIXES[out.feet > 0.4 ? 'downtown' : out.feet > 0.02 ? 'town' : 'country']; };
 function draw(list) {

@@ -80,7 +80,7 @@ function bark(kind) {
     if (kind === 'birch') { v = 0.85 + 0.1 * soft(x, y, 24, 24, 1); if (soft(x, y, 5, 40, 2) > 0.8) v = 0.22; v -= 0.25 * Math.max(0, soft(x, y, 7, 5, 4) - 0.75) * 4; } else if (kind === 'pine') { const c = Math.abs(soft(x, y, 7, 5, 1) - soft(x, y, 9, 4, 2)); v = Math.min(1, c * 5) * 0.65 + 0.35 * soft(x, y, 40, 40, 3); } else { const w = soft(x, y, 5, 7, 5) * 26, c = Math.abs(soft(x + w, y, 19, 5, 1) - soft(x + w, y, 15, 4, 2)); v = Math.min(1, c * 4.2) * 0.72 + 0.28 * soft(x, y, 60, 30, 3); }
     high[y * W + x] = v;
   }
-  const colour = new Uint8Array(W * H * 4), normal = new Uint8Array(W * H * 4), [A, B] = { oak: [[44, 36, 29], [128, 112, 94]], birch: [[52, 46, 42], [214, 210, 200]], pine: [[58, 37, 27], [156, 112, 82]] }[kind];
+  const colour = new Uint8Array(W * H * 4), normal = new Uint8Array(W * H * 4), [A, B] = { oak: [[44, 36, 29], [128, 112, 94]], birch: [[52, 46, 42], [214, 210, 200]], pine: [[58, 37, 27], [156, 112, 82]], cypress: [[62, 54, 46], [142, 130, 114]] }[kind];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = (y * W + x) * 4, v = high[y * W + x], moss = kind === 'oak' ? Math.max(0, soft(x, y, 6, 6, 9) - 0.62) * 0.9 : 0;
     for (let k = 0; k < 3; k++) colour[i + k] = (A[k] + (B[k] - A[k]) * v) * (1 - moss) + [96, 104, 70][k] * moss;
@@ -92,8 +92,9 @@ function bark(kind) {
   return new THREE.MeshStandardMaterial({ map: make(colour, true), normalMap: make(normal), normalScale: new THREE.Vector2(1, 1), roughness: 0.95 });
 }
 
-function leaves(map, tint = 1) {
-  const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.72 });
+function leaves(map, tint = 1, dull = false) {
+  const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.95 });
+  m.envMapIntensity = dull ? 0.55 : 0.75;      // leaves are not wet: the sky does not shine off a crown, least of all off dark ones and moss
   const { width } = map.image;
   m.onBeforeCompile = (shader) => {
     shader.uniforms.wind = WIND;
@@ -114,9 +115,11 @@ transformed.z += cos(w * 0.75 + 1.0) * up * 0.7; transformed.y += sin(w * 5.3 + 
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #if NUM_DIR_LIGHTS > 0
 { float through = max(0.0, dot(-normalize(vViewPosition), directionalLights[0].direction)); reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 1.0, 0.45) * directionalLights[0].color * (0.03 + 0.12 * through * through); }
-#endif`);
+#endif
+// seen along their edges a flat card shines like glass and the crown goes white: leaves lie every way and do not
+reflectedLight.directSpecular *= 0.25; reflectedLight.indirectSpecular *= 0.25;`);
   };
-  m.customProgramCacheKey = () => `leaves${width}${tint}`;
+  m.customProgramCacheKey = () => `leaves2${width}${tint}`;
   return m;
 }
 
@@ -174,7 +177,17 @@ function crowned({ seed, tall, girth, low, wide, at = 0.6, limbs, cards, size, l
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const q = c.clone().addScaledVector(S, a * s / 2).addScaledVector(T, b * s / 2), l = q.clone().sub(mid); l.y = l.y * 0.8 + tall * 0.12; l.normalize(); p.push(q.x, q.y, q.z); nn.push(l.x, l.y, l.z); u.push((a + 1) / 2, (b + 1) / 2); }
     ix.push(o, o + 1, o + 2, o, o + 2, o + 3);
   }
-  return [wood.done(), shape(p, nn, u, ix)];
+  return [wood.done(), shape(p, nn, u, ix), tips];
+}
+
+// Spanish moss: grey beards that hang from the boughs of what grows by the southern sea
+function beards(tips, seed, many, long) {
+  const r = rnd(seed), p = [], n = [], u = [], ix = [];
+  for (let k = 0; k < many; k++) { const t = tips[Math.floor(r() * tips.length)], l = long * (0.45 + r() * 0.75), w = l * 0.42, a = r() * 3.14, x = t.x + (r() - 0.5) * 1.8, z = t.z + (r() - 0.5) * 1.8, y = t.y + 0.1, c = Math.cos(a) * w / 2, s = Math.sin(a) * w / 2, o = p.length / 3; p.push(x - c, y - l, z - s, x + c, y - l, z + s, x + c, y, z + s, x - c, y, z - s); for (let q = 0; q < 4; q++) n.push(x * 0.06, 0.75, z * 0.06); u.push(0, 0, 1, 0, 1, 1, 0, 1); ix.push(o, o + 1, o + 2, o, o + 2, o + 3); }
+  return shape(p, n, u, ix);
+}
+function moss(seed) {
+  return picture(256, 512, (g) => { const r = rnd(seed); for (let k = 0; k < 420; k++) { let x = 128 + (r() - 0.5) * 190, y = r() * 60; const l = 180 + r() * 300 * (1 - Math.abs(x - 128) / 120), v = r(); g.strokeStyle = `rgb(${66 + v * 46 | 0},${72 + v * 44 | 0},${58 + v * 38 | 0})`; g.lineWidth = 1.2 + r() * 1.6; g.beginPath(); g.moveTo(x, y); for (let q = 0; q < 6; q++) { x += (r() - 0.5) * 16; y += l / 6; g.lineTo(x, y); } g.stroke(); } }, [84, 90, 74]);
 }
 
 // a spruce: whorls of flat boughs, longest at the foot, that sag and turn up at the tips
@@ -195,13 +208,18 @@ function spruce({ seed, tall, wide, low = 0.07 }) {
 
 // every kind that grows, as [bark, leaves] meshes ready to be drawn many times
 export function nursery() {
-  const oak = bark('oak'), birch = bark('birch'), pine = bark('pine');
+  let beard = null;
+  const oak = bark('oak'), birch = bark('birch'), pine = bark('pine'), grey = bark('cypress');
   const kinds = {
     maple: [crowned({ seed: 11, tall: 13, girth: 0.27, low: 0.2, wide: 0.36, at: 0.55, limbs: 13, cards: 430, size: 1.75 }), oak, spray(3, { tones: [[26, 44, 14], [46, 74, 22], [74, 106, 34], [112, 140, 52]], long: 58, wide: 22, many: 620, lobes: 2 })],
     oak: [crowned({ seed: 23, tall: 12, girth: 0.36, low: 0.24, wide: 0.47, at: 0.6, limbs: 14, cards: 480, size: 1.85, lean: 0.7 }), oak, spray(9, { tones: [[24, 36, 16], [42, 60, 24], [64, 86, 34], [96, 114, 50]], long: 46, wide: 15, many: 760 })],
     birch: [crowned({ seed: 31, tall: 13, girth: 0.14, low: 0.3, wide: 0.22, at: 0.58, limbs: 15, cards: 330, size: 1.45, lean: 0.6, fall: 0.04 }), birch, spray(17, { tones: [[46, 66, 20], [78, 104, 32], [112, 138, 48], [150, 166, 70]], long: 34, wide: 14, many: 640 })],
     spruce: [spruce({ seed: 41, tall: 13, wide: 0.23 }), oak, bough(5, [[18, 28, 14], [36, 52, 26], [74, 92, 46]])],
     pine: [crowned({ seed: 53, tall: 17, girth: 0.24, low: 0.52, wide: 0.2, at: 0.74, limbs: 15, cards: 250, size: 1.7, lean: 0.35, fall: 0.03 }), pine, tufts(7, [[26, 44, 18], [52, 78, 32], [96, 120, 54]])],
+    // the South's: a live oak wider than it is tall, a loblolly bare for two thirds of the way up, a swamp cypress
+    liveoak: [crowned({ seed: 67, tall: 12.5, girth: 0.62, low: 0.13, wide: 0.86, at: 0.46, limbs: 13, cards: 620, size: 2.05, lean: 1.0, fall: 0.07 }), oak, spray(27, { tones: [[20, 31, 15], [34, 49, 22], [50, 68, 30], [74, 89, 45]], long: 30, wide: 11, many: 1050 }), [95, 2.5]],
+    loblolly: [crowned({ seed: 71, tall: 23, girth: 0.27, low: 0.6, wide: 0.17, at: 0.8, limbs: 14, cards: 270, size: 2.0, lean: 0.4, fall: 0.02 }), pine, tufts(13, [[30, 48, 20], [62, 86, 34], [112, 130, 62]])],
+    cypress: [crowned({ seed: 79, tall: 20, girth: 0.52, low: 0.4, wide: 0.17, at: 0.62, limbs: 15, cards: 300, size: 1.7, lean: 0.3 }), grey, spray(37, { tones: [[32, 48, 19], [52, 72, 28], [74, 95, 39], [101, 117, 56]], long: 20, wide: 4, many: 1500 }), [46, 2.2]],
   };
-  return Object.fromEntries(Object.entries(kinds).map(([name, [[wood, crown], rind, map]]) => { const g = new THREE.Group(); g.add(new THREE.Mesh(wood, rind), new THREE.Mesh(crown, leaves(map, name === 'spruce' ? 1.2 : 0.92))); g.children[1].name = 'leaves'; return [name, g]; }));
+  return Object.fromEntries(Object.entries(kinds).map(([name, [[wood, crown, tips], rind, map, grey]]) => { const g = new THREE.Group(); g.add(new THREE.Mesh(wood, rind), new THREE.Mesh(crown, leaves(map, name === 'spruce' ? 1.2 : 0.92, name === 'liveoak' || name === 'loblolly' || name === 'cypress'))); g.children[1].name = 'leaves'; if (grey) g.add(new THREE.Mesh(beards(tips, 5, ...grey), beard ||= leaves(moss(3), 1, true))); return [name, g]; }));
 }

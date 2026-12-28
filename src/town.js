@@ -742,7 +742,7 @@ export class Town {
         [262, 294, 330, 392, 330, 294, 262, 392, 440, 523].forEach((f, i) => g.sound.tone(f, 0.18, 0.32, f, i * 0.3));
         this.#do(3.2, 5, 'laugh', () => { this.#feed(0, 5); g.hud.toast('People clapped'); }, 'Playing');
       }]]];
-      case 'toys': return [title, [['Something for Marisol’s nephew', '$25', () => this.#pay(25) && g.hud.toast('Wrapped, with a bow')], ...jobs('retail')]];
+      case 'toys': return [title, [['Something for a kid you know', '$25', () => this.#pay(25) && g.hud.toast('Wrapped, with a bow')], ...jobs('retail')]];
       case 'show': return ['Box office', [['A seat for tonight', '$35', () => this.#pay(35) && this.#do(5, 110, 'laugh', () => { this.#feed(0, 25); g.hud.toast('What a night'); }, 'Watching the show')]]];
       case 'bar': return ['Bar', [eat('A plate of something fried', 14, 30), eat('Soda, lots of ice', 4, 4, 6)]];
       case 'deli': return [title, [eat('Pastrami on rye', 24, 80, 6), eat('Bagel, lox and cream cheese', 16, 50, 6), eat('Matzo ball soup', 12, 40, 8), ...jobs('kitchen')]];

@@ -86,12 +86,14 @@ export class Eye {
     renderer.setRenderTarget(was[0]);
     [, renderer.autoClear, renderer.shadowMap.autoUpdate, renderer.shadowMap.needsUpdate] = was;
     this.asked = true;
+    // under trees by day the sun is never far off: open wide there and every crown bleaches
+    const s = game.state, wild = (s?.fx || s?.fz) && !s.town(p.x, p.z)?.city, most = wild ? mix(1.12, MOST, game.look.night) : MOST;
     const usual = this.usual, much = mix(0.42, 0.3, game.look.night);
     // read when the chip has got round to it, not waited for
     renderer.readRenderTargetPixelsAsync(this.dot, 0, 0, 1, 1, this.read).then(() => {
       this.asked = false;
       this.level = this.read[0];
-      if (Number.isFinite(this.level)) this.want = clamp(2 ** ((usual - this.level) * much), LEAST, MOST);
+      if (Number.isFinite(this.level)) this.want = clamp(2 ** ((usual - this.level) * much), LEAST, most);
     }, () => { this.asked = false; });
   }
 

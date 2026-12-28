@@ -1,4 +1,5 @@
 // The title screen and the Esc menu: play, settings, keys and how to play.
+import { STORY } from './story.js';
 import { settings, ACTIONS, PRESETS } from './settings.js';
 import { SKIES } from './weather.js';
 
@@ -82,7 +83,7 @@ const PAGES = {
 };
 
 const HOW = [
-  ['Story', 'The gold ring outside Marisol’s door starts it. Coloured rings start jobs.'],
+  STORY ? ['Story', 'The gold ring outside Marisol’s door starts it. Coloured rings start jobs.'] : ['Jobs', 'Coloured rings start jobs. Shops, colleges and offices hire too.'],
   ['Police', 'They only know what a witness, alarm or camera tells them. Stop the call, or change how you look.'],
   ['Stealth', 'Crouch. Seen? Knock them out before the ring runs down. Use or click behind someone for a takedown.'],
   ['Bodies', 'Use over a body searches it. Grab drags it by the arms; carry puts it over your shoulder.'],
@@ -133,9 +134,9 @@ export class Menu {
       return b;
     };
     if (title) {
-      add(fresh ? 'New game' : 'Continue', () => g.begin(), 'main').id = 'play';
+      add(!STORY ? 'Play' : fresh ? 'New game' : 'Continue', () => g.begin(), 'main').id = 'play';
       if (fresh) add('Free roam, no prologue', () => { g.story.pending = false; g.begin(); });
-      else add('Play the prologue', () => g.begin(true));
+      else if (STORY) add('Play the prologue', () => g.begin(true));
     } else {
       add('Resume', () => g.begin(), 'main').id = 'play';
     }

@@ -61,7 +61,7 @@ export function spec(b, kind = kindOf(b)) {
     iron: pick(IRONS, r), cornice: dark ? wall.map((v) => v * 0.55) : pick(CORNICES, r),
     lintel: pick(type.lintels, r), panes: type.panes || (r() < 0.45 ? 2 : 1),
     paint: pick([lin(0.1, 0.11, 0.12), lin(0.13, 0.27, 0.2), lin(0.42, 0.1, 0.1), lin(0.12, 0.18, 0.36), lin(0.72, 0.68, 0.55)], r),
-    escapes: !!b.escapes && !type.curtain, retail: !!b.retail,
+    escapes: !!b.escapes && !type.curtain, retail: !!b.retail, dry: !!b.dry,
     seed: b.seed || 1,
   };
   if (kind === 'castiron') s.trim = wall.map((v) => Math.min(1, v * 1.15));

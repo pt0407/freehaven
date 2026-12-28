@@ -220,8 +220,10 @@ vMapUv = vec2((cell - row * ${ACROSS}.0 + uv.x) / ${ACROSS}.0, (row + uv.y) / ${
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = normalize(vec3(normalize(cameraPosition.xz - iPos.xz), 0.8).xzy);')
         .replace('#include <begin_vertex>', `vec2 face = normalize(cameraPosition.xz - iPos.xz);
 vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + vec3(0.0, position.y * iData.w, 0.0);`);
+      // the sheet is black where nobody is: taken back out, or everyone far off has a dark line round them
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb /= max(diffuseColor.a, 0.3);');
     };
-    material.customProgramCacheKey = () => 'walker';
+    material.customProgramCacheKey = () => 'walker2';
     this.flat = new THREE.Mesh(geo, material);
     this.flat.frustumCulled = false;
     this.flat.receiveShadow = true;

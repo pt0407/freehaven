@@ -287,7 +287,9 @@ export class Form {
   card(p, up, out, w, h, skin, colour, { lit = out, sway = 0.3, mid = false, flip = false, keep = false, curl = 0 } = {}) {
     let k = 1;
     if (this.detail && !keep) { const each = [1, 2.4, 6.5][this.detail]; this.drop += 1; if (this.drop < each) return this; this.drop -= each; k = [1, 1.42, 2.15][this.detail]; }
-    const s = this.leaf, layer = SPRAY[skin], u = unit(up), side = unit(cross(u, out)), face = cross(side, u), n0 = this.turn(lit); w *= k; h *= k;
+    const s = this.leaf, layer = SPRAY[skin], u = unit(up), side = unit(cross(u, out)), face = cross(side, u), n0 = this.turn(lit);
+    // the few that are left cover for the rest: what stands on its foot gets wider, but no taller
+    if (mid) { w *= k; h *= k; } else { const up = 1 + (k - 1) * 0.15; h *= up; w *= Math.min(2.5, k * k / up); }
     if (mid) p = add(p, u, -h / 2);
     const c = colour.map((v) => clamp(Math.round(v * 255), 0, 255)), rows = curl && !this.detail ? 3 : 1, base = s.size;
     for (let j = 0; j <= rows; j++) for (const x of [-1, 1]) {

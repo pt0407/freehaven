@@ -193,9 +193,11 @@ float pane = 0.0, litRoom = 0.0, shopGlow = 0.0;
 if (vRise.w > 0.0) {
   float u = vWall.x, y = vWall.y;
   float soft = clamp(1.0 - fwidth(u) * 1.6, 0.0, 1.0);
-  if (y > vRise.y && vStyle.x > 0.0) {
-    float f = floor((y - vRise.y) / vStyle.y);
-    float fy = y - vRise.y - f * vStyle.y - abs(vRise.x);
+  // the ground floor of a building with no shops has windows too, a little taller
+  bool low = y <= vRise.y && vRise.x > 0.0 && vRise.y > 2.6 && vRise.z > 0.5;
+  if ((y > vRise.y || low) && vStyle.x > 0.0) {
+    float f = low ? -1.0 : floor((y - vRise.y) / vStyle.y);
+    float fy = low ? (y - max(0.85, vRise.x)) * vStyle.w / max(1.2, vRise.y - 0.75 - max(0.85, vRise.x)) : y - vRise.y - f * vStyle.y - abs(vRise.x);
     float bay = floor((u - 0.25) / vStyle.x);
     float bx = u - 0.25 - bay * vStyle.x - (vStyle.x - vStyle.z) * 0.5;
     if (f < vRise.z && u > 0.25 && bx > 0.0 && bx < vStyle.z) {
@@ -229,15 +231,21 @@ if (vRise.w > 0.0) {
     float bx = mod(u, 4.6);
     float shop = floor(u / 4.6) + vRise.w * 3.1;
     float lot = fract(sin(shop * 127.1) * 43758.5453);
-    vec3 fascia = 0.32 * (0.5 + 0.5 * cos(6.2832 * (lot + vec3(0.0, 0.33, 0.67))));
+    // most boards are dark, some a quiet colour
+    vec3 fascia = mix(vec3(0.055, 0.052, 0.05), 0.2 * (0.5 + 0.5 * cos(6.2832 * (lot + vec3(0.0, 0.33, 0.67)))), 0.25 + 0.5 * fract(lot * 5.0));
     if (bx > 0.3 && bx < 4.3 && y > 3.05 && y < 3.75) {
-      // the name board, with lettering too small to read from here
-      float letter = step(0.45, fract(sin(floor(u * 4.2) * 78.2 + shop) * 437.5)) * step(3.22, y) * step(y, 3.58) * step(0.8, bx) * step(bx, 3.8);
+      // the name board, with lettering too small to read from here: strokes on a grid of three by five
+      vec2 cell = vec2(floor(u * 5.4), 0.0), dot_ = floor(vec2(fract(u * 5.4) * 4.0, (y - 3.24) * 15.6));
+      float ink = step(0.36, fract(sin(dot(vec3(cell.x, dot_), vec3(12.7, 41.3, 78.9))) * 437.5)), thin = clamp(1.0 - fwidth(u) * 14.0, 0.0, 1.0);
+      float sign_ = step(dot_.x, 2.5) * step(0.0, dot_.y) * step(dot_.y, 4.5) * step(0.14, fract(sin(cell.x * 78.2 + shop) * 437.5)) * mix(0.5, ink, thin);
+      float letter = sign_ * step(0.75 + lot * 0.6, bx) * step(bx, 3.9 - fract(lot * 13.0) * 0.8);
       diffuseColor.rgb = mix(fascia, vec3(0.82, 0.8, 0.72), letter * soft);
     } else if (y > 0.55 && y < 2.95 && bx > 0.35 && bx < 4.25) {
       // goods on shelves behind the glass, and the door
-      float item = fract(sin(dot(vec2(floor(u * 5.0), floor(y * 2.6)), vec2(12.99, 78.23))) * 43758.5453);
-      vec3 goods = mix(vec3(0.06, 0.05, 0.045), 0.3 * (0.5 + 0.5 * cos(6.2832 * (item + vec3(0.0, 0.33, 0.67)))), step(0.55, item) * step(y, 2.1) * soft);
+      float item = fract(sin(dot(vec2(floor(u * (7.0 + lot * 5.0)), floor(y * 2.6)), vec2(12.99, 78.23))) * 43758.5453);
+      float shelf = fract(y * 2.6), stock = step(0.3, item) * step(0.06, shelf) * step(shelf, 0.45 + 0.4 * fract(item * 7.0)) * step(0.7, y) * step(y, 1.95);
+      vec3 room = mix(vec3(0.05, 0.046, 0.042), vec3(0.15, 0.135, 0.11), smoothstep(0.6, 2.9, y)), hue = 0.5 + 0.5 * cos(6.2832 * (item * 3.0 + vec3(0.0, 0.33, 0.67)));
+      vec3 goods = mix(room, mix(vec3(0.2, 0.18, 0.15), hue * 0.24, 0.35), stock * mix(0.45, 0.85, soft) * step(bx, 3.15));
       float frame = step(abs(bx - 3.2), 0.05) + step(abs(bx - 0.4), 0.05) + step(abs(bx - 4.2), 0.05) + step(abs(y - 2.45), 0.04);
       diffuseColor.rgb = mix(goods, vec3(0.2, 0.19, 0.17), min(frame, 1.0));
       pane = 0.6 * (1.0 - min(frame, 1.0));

@@ -36,7 +36,7 @@ export const ACTIONS = [
   ['mask', 'KeyN', 'Bandana', 'Doing'], ['hands', 'KeyB', 'Hands up', 'Doing'], ['car', 'KeyP', 'Have your car brought', 'Doing'], ['wait', 'KeyT', 'Wait three hours', 'Doing'],
   ['wheel', 'Tab', 'Weapon wheel (hold)', 'Weapons'], ['reload', 'KeyR', 'Reload', 'Weapons'], ['aim', 'KeyQ', 'Aim down the sights', 'Weapons'], ['last', 'KeyZ', 'Last weapon', 'Weapons'],
   ['view', 'KeyV', 'First / third person', 'Game'], ['ultra', 'KeyU', 'Ultra graphics', 'Game'], ['sound', 'KeyK', 'Sound on / off', 'Game'], ['fps', 'F3', 'Frame rate', 'Game'],
-  ['skip', 'Enter', 'Skip a line of talk', 'Game'], ['skipAll', 'Backspace', 'Skip the ride or prologue', 'Game'],
+  ['skip', 'Enter', 'Skip a line of talk', 'Game'], ['skipAll', 'Backspace', 'Skip the ride', 'Game'],
 ];
 
 const NAMES = { ShiftLeft: 'Shift', ShiftRight: 'Right Shift', AltLeft: 'Alt', AltRight: 'Right Alt', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl', MetaLeft: 'Cmd', Space: 'Space',

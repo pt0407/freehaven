@@ -211,7 +211,7 @@ export class StateMap {
   *#build({ key, out }) {
     if (this.tiles.has(key)) { this.pending.delete(key); return; }
     const { level, ix, iz, size, grid, pixels } = out;
-    const tile = { level, x0: ix * size, z0: iz * size, size, grid, heights: out.heights, water: out.water, wetPixels: out.wetPixels || pixels, pixels, bitmap: out.bitmap, buildings: out.buildings, climate: out.climate, meshes: [] };
+    const tile = { level, x0: ix * size, z0: iz * size, size, grid, heights: out.heights, water: out.water, wetPixels: out.wetPixels || pixels, pixels, bitmap: out.bitmap, buildings: out.buildings, climate: out.climate, marsh: out.marsh, meshes: [] };
     const centre = new THREE.Vector3(tile.x0 + size / 2, level ? -2.5 : 0, tile.z0 + size / 2);
     const map = new THREE.DataTexture(out.image, pixels, pixels);
     map.colorSpace = THREE.SRGBColorSpace;
@@ -304,7 +304,7 @@ export class StateMap {
         yield 'homes';
         this.woods?.addSquare(key, tile, out.woods, out.trees);
         yield 'woods';
-        this.dressing?.addSquare(key, tile, out.dress, out.woods, this.homes.squares.get(key), out.over, out.viaducts || []);
+        this.dressing?.addSquare(key, tile, out.dress, out.woods, this.homes.squares.get(key), out.over, out.viaducts || [], out.greens || []);
         yield 'dressing';
         this.bridges?.addSquare(key, out.over);
         yield 'bridges';
