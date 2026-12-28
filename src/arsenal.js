@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Arms } from './arms.js';
 import { curl } from './holds.js';
+import { onceAll } from './pace.js';
 
 // bite: how much of a hit counts toward taking something off
 export const WEAPONS = [
@@ -43,6 +44,7 @@ export class Arsenal {
       const g = await gltf.loadAsync(`/freehaven/assets/models/weapons/${w.id}.glb`);
       g.scene.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       g.scene.visible = false;
+      onceAll(g.scene);
       this.game.scene.add(g.scene);
       this.models[w.id] = g.scene;
     }
@@ -140,7 +142,7 @@ export class Arsenal {
         if (broke) game.damage.shards(world, Math.min(18, broke));
         game.fx.sparks(world.x, world.y, world.z, 5);
         car.byPlayer = true;
-        car.byPlayer = true;
+        car.blame = game.fleet.time;
         game.harm(car, w.damage * 0.4);
       }
       game.sound.sample(game.sound.thud, 0.7, 1.6);
@@ -200,7 +202,7 @@ export class Arsenal {
         f.stuck = true;
         game.fx.sparks(o.position.x, o.position.y, o.position.z, 6);
         game.sound.sample(game.sound.thud, 0.5, 1.8);
-        if (hit.type === 'car') { hit.target.byPlayer = true; game.harm(hit.target, 40); f.vel.set(0, 0, 0); }
+        if (hit.type === 'car') { hit.target.byPlayer = true; hit.target.blame = game.fleet.time; game.harm(hit.target, 40); f.vel.set(0, 0, 0); }
         continue;
       }
       o.position.addScaledVector(f.vel, dt);

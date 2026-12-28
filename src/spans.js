@@ -6,6 +6,7 @@ import { Kit, material, brooklyn, STONE, STEEL, PLAIN, LAMP } from './landmarks.
 import { SITES } from './sites.js';
 import { ROADWAY } from './paving.js';
 import { HIGH, WIDE } from './scale.js';
+import { settled, through } from './pace.js';
 
 const SEEN = 11000, NEAR = 1700, SOLID = 500;
 const TAR = 0, WHITE = 3, YELLOW = 4, LANES = 13;      // the paving's own sorts; how wide each way is
@@ -42,15 +43,24 @@ export class Spans {
 
   update(dt, at, budget = 2) {
     if (this.job) { const until = performance.now() + budget; while (performance.now() < until) if (this.job.next().done) { this.job = null; break; } }
+    else if (this.join) { const until = performance.now() + budget; while (performance.now() < until) if (this.join.next().done) { this.join = null; break; } }
     if ((this.tick -= dt) > 0) return;
     this.tick = 0.3; this.near = [];
     const { game } = this, home = game.frames.home;
     for (const b of this.all) {
       const d = home ? this.#far(b, at.x, at.z) : 1e9;
       if (d < SEEN && !b.meshes && !this.job) { b.meshes = []; this.job = this.#build(b); } else if (d > SEEN * 1.25 && b.meshes?.length) { for (const m of b.meshes) { game.scene.remove(m); m.geometry.dispose(); } b.meshes = null; }
-      if (d < NEAR && !b.joined) { b.joined = true; game.nav.addChunk(b.id, b.roads); game.boroughs.squares.set(b.id, new Set()); game.boroughs.addRoads(b.id, b.roads); } else if (d > NEAR * 1.2 && b.joined) { b.joined = false; game.nav.dropChunk(b.id); game.boroughs.removeSquare(b.id); }
+      if (d < NEAR && !b.joined && !this.join) { b.joined = true; this.join = this.#joining(b); } else if (d > NEAR * 1.2 && b.joined) { if (this.join) { through(this.join); this.join = null; } b.joined = false; game.nav.dropChunk(b.id); game.boroughs.removeSquare(b.id); }
       if (d < SOLID && b.meshes?.length) { this.near.push(b); if (!b.solid) this.#wall(b); } else if (b.solid) { b.solid = false; game.world.dropWalls(b.id); }
     }
+  }
+
+  // its roads into the map of streets, a little at a time
+  *#joining(b) {
+    const { nav, boroughs } = this.game;
+    yield* nav.adding(b.id, b.roads);
+    boroughs.squares.set(b.id, new Set());
+    yield* boroughs.laying(b.id, b.roads);
   }
 
   // the deck under a spot for whoever is up there, as giga/bridges.js has it
@@ -71,24 +81,26 @@ export class Spans {
     const { game } = this, { deck, at, L, half, t } = b, H = b.high;
     // ---- the road ----
     const pos = [], nor = [], flat = [], pave = [];
-    const strip = (kind, o0, o1, lift, dash = 0) => {
+    const strip = function* (kind, o0, o1, lift, dash = 0) {
       const long = dash || 12;
       for (let s = 0; s < L - 0.01; s += 12) {
         const e = Math.min(L, s + long), q = [[s, o0], [e, o0], [e, o1], [s, o1]].map(([a, o]) => { const [x, z] = at(a, o); return [x, deck(a) + ROADWAY + lift, z, a, o]; });
         for (const i of [0, 2, 1, 0, 3, 2]) { pos.push(q[i][0], q[i][1], q[i][2]); nor.push(0, 1, 0); flat.push(q[i][3], q[i][4]); pave.push(kind, LANES); }
+        if (s % 480 === 468) yield;
       }
+      yield;
     };
     const ways = b.lanes.length > 1 ? [1, -1] : [1];
-    if (b.kind === 'brooklyn') for (const w of ways) strip(TAR, w * 14 - 7.6, w * 14 + 7.6, 0); else strip(TAR, -half, half, 0);
+    if (b.kind === 'brooklyn') for (const w of ways) yield* strip(TAR, w * 14 - 7.6, w * 14 + 7.6, 0); else yield* strip(TAR, -half, half, 0);
     for (const w of ways) {
       const c = b.q * w, inner = c - w * 5.6, outer = c + w * 5.6;
-      strip(YELLOW, inner - 0.08, inner + 0.08, 0.012); strip(WHITE, outer - 0.08, outer + 0.08, 0.012);
-      for (const o of [-1.85, 1.85]) strip(WHITE, c + o - 0.07, c + o + 0.07, 0.012, 3.4);
+      yield* strip(YELLOW, inner - 0.08, inner + 0.08, 0.012); yield* strip(WHITE, outer - 0.08, outer + 0.08, 0.012);
+      for (const o of [-1.85, 1.85]) yield* strip(WHITE, c + o - 0.07, c + o + 0.07, 0.012, 3.4);
     }
     yield;
     const road = new THREE.BufferGeometry();
-    for (const [n, a, k] of [['position', pos, 3], ['normal', nor, 3], ['flat2', flat, 2], ['pave', pave, 2]]) road.setAttribute(n, new THREE.Float32BufferAttribute(a, k));
-    const show = (mesh, name) => { mesh.name = name; mesh.receiveShadow = true; mesh.castShadow = name !== 'span road'; mesh.matrixAutoUpdate = false; mesh.geometry.computeBoundingSphere(); game.scene.add(mesh); b.meshes.push(mesh); };
+    for (const [n, a, k] of [['position', pos, 3], ['normal', nor, 3], ['flat2', flat, 2], ['pave', pave, 2]]) { road.setAttribute(n, new THREE.Float32BufferAttribute(a, k)); yield; }
+    const show = (mesh, name) => { mesh.name = name; mesh.receiveShadow = true; mesh.castShadow = name !== 'span road'; mesh.matrixAutoUpdate = false; settled(mesh.geometry); game.scene.add(mesh); b.meshes.push(mesh); };
     b.walls = [];
     // the rails one runs into, a length at a time
     const rail = (o) => { for (let s = 0; s < L; s += 36) { const e = Math.min(L, s + 36), p = at(s, o), q = at(e, o), y = Math.min(deck(s), deck(e)), low = Math.max(deck(s), deck(e)) < b.ya + (b.yb - b.ya) * s / L + 3; b.walls.push([p[0], p[1], q[0], q[1], Math.max(deck(s), deck(e)) + 1.4, low ? null : y - 2]); } };
@@ -114,17 +126,19 @@ export class Spans {
       if (!low) lid(s, e, -half - 0.3, half + 0.3, -2.7, DARK, -1);
       // lamps over the road
       if (n % 4 === 2) for (const g of [-1, 1]) { const y = deck(s), u = g * (half + 0.2); k.rod([u, y + 1, s], [u, y + 9.6, s], 0.11, '#8d9195', 4, PLAIN, 0.07); k.rod([u, y + 9.6, s], [u - g * 2.6, y + 10, s], 0.06, '#8d9195', 3); k.box(u - g * 2.7, s, 0.9, 0.34, y + 9.86, y + 10, '#ffe2b0', LAMP); }
-      if (++n % 24 === 0) yield;
+      if (++n % 6 === 0) yield;
     }
     const legs = (s, w = 2.6, colour = CONCRETE) => { const y = deck(s) - 2.7, g = -8; for (const u of [-half * 0.62, half * 0.62]) { k.box(u, s, w, w * 1.25, g, y - 1.6, colour, STONE, { roof: null }); k.solid([[u - w / 2, s - w * 0.62], [u + w / 2, s - w * 0.62], [u + w / 2, s + w * 0.62], [u - w / 2, s + w * 0.62]], y - 1.6); } k.box(0, s, half * 2 - 1, w * 1.1, y - 1.7, y, colour, STONE); };
     const spots = (from, to, gap) => { const c = Math.max(1, Math.round((to - from) / gap)); for (let i = 0; i <= c; i++) { const s = from + (to - from) * i / c; if (deck(s) - bank(s) > 6) legs(s); } };
     const model = { suspension: () => this.#hung(b, k, spots), truss: () => this.#truss(b, k, spots, [0.21, 0.42, 0.58, 0.79], 34), swing: () => this.#truss(b, k, spots, [0.5], 13, 0.26), lift: () => this.#lift(b, k, spots), girder: () => { spots(20, L - 20, 46); return []; } }[b.kind];
     for (const _ of model()) yield;
     yield;
-    const mesh = new THREE.Mesh(k.geometry(), this.steel);
+    const mesh = new THREE.Mesh(yield* k.making(), this.steel);
     yield;
     for (let i = 0; i < k.walls.length; i += 5) b.walls.push([...k.walls.slice(i, i + 5), null]);
-    show(new THREE.Mesh(road, game.boroughs.material), 'span road'); show(mesh, 'span');
+    show(new THREE.Mesh(road, game.boroughs.material), 'span road');
+    yield;
+    show(mesh, 'span');
   }
 
   // two towers, the cables over them, and the road hung from those
@@ -155,7 +169,7 @@ export class Spans {
     for (const g of [-1, 1]) for (let s = a0; s < a1 - 0.1;) {
       let e = Math.min(a1, s + 24); for (const m of [s1, s2]) if (s < m - 0.1 && e > m) e = m;
       k.rod([g * u, cable(s), s], [g * u, cable(e), e], great ? 0.75 : 0.5, colour, 5); k.rod([g * u, cable(e), e], [g * u, cable(e) + 0.9, e], 0.34, '#fff0cc', 4, LAMP);
-      s = e; if (++n % 16 === 0) yield;
+      s = e; if (++n % 6 === 0) yield;
     }
     // hangers, and the truss that keeps the road from swaying
     const gap = 15, count = Math.round((a1 - a0) / gap);
@@ -166,7 +180,7 @@ export class Spans {
         const o = g * (half + 0.5); k.rod([o, y - 5, s], [o, z - 5, e], 0.32, colour, 4); k.rod([o, i % 2 ? y : y - 5, s], [o, i % 2 ? z - 5 : z, e], 0.2, colour, 3); k.rod([o, y, s], [o, y - 5, s], 0.16, colour, 3);
       }
       k.rod([-half - 0.5, y - 5, s], [half + 0.5, y - 5, s], 0.24, colour, 3);
-      if (i % 20 === 19) yield;
+      if (i % 6 === 5) yield;
     }
   }
 
@@ -186,7 +200,7 @@ export class Spans {
         if (i % 2) k.rod([g * u, y - 2.6, s], [g * u, end, e], r * 0.62, colour, 4, STEEL); else k.rod([g * u, top, s], [g * u, z - 2.6, e], r * 0.62, colour, 4, STEEL);
       }
       k.rod([-u, top, s], [u, top, s], r * 0.6, colour, 4, STEEL); if (!last && i % 2) k.rod([-u, top, s], [u, deck(e) + over(e), e], r * 0.4, colour, 3);
-      if (i % 12 === 11) yield;
+      if (i % 5 === 4) yield;
     }
     for (const p of piers) {
       const s = p * L, y = deck(s) - 2.7;

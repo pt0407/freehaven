@@ -2,11 +2,12 @@
 // crowd that walks the sidewalks, runs, fights and falls.
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { damp, pick, wrap } from './util.js';
+import { clamp, damp, pick, wrap } from './util.js';
 import { GetUp, Ragdoll, reach } from './ragdoll.js';
 import { carry, pose, react, stagger } from './balance.js';
 import { Injuries } from './injuries.js';
 import { jab } from './holds.js';
+import { once } from './pace.js';
 
 const NAMES = ['female_adult_01', 'female_adult_03', 'female_adult_05', 'female_adult_07', 'female_adult_09', 'female_adult_11',
   'male_adult_01', 'male_adult_03', 'male_adult_05', 'male_adult_09', 'male_adult_11'];
@@ -132,7 +133,7 @@ function hair(texture) {
 // down to 512 across, letting the big copy go
 async function halve(t) {
   const big = t.image;
-  if (!big || big.width <= 512) return;
+  if (!big || big.width <= 512 || t.isCompressedTexture) return;
   t.image = await createImageBitmap(big, { resizeWidth: 512, resizeHeight: 512, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
   t.needsUpdate = true;
   big.close?.();
@@ -142,7 +143,9 @@ export class Cast {
   async load(gltf, textures, progress) {
     const model = (n) => gltf.loadAsync(`/freehaven/assets/models/people/${n}.glb`);
     this.model = model;
-    this.motions = { m: await model('motion_m'), f: await model('motion_f') };
+    // only the clips: the file they came in is 20 MB each
+    const [m, f] = await Promise.all([model('motion_m'), model('motion_f')]);
+    this.motions = { m: { animations: m.animations }, f: { animations: f.animations } };
     this.templates = {};
     this.maps = new Set();
     this.measured = await (await fetch('/freehaven/assets/models/people/motion.json')).json();
@@ -154,14 +157,17 @@ export class Cast {
       progress?.();
     }
     // Rafa wears his own colours
-    const own = { body: await textures.colour('/freehaven/assets/models/people/rafa/body_color.jpg', false), head: await textures.colour('/freehaven/assets/models/people/rafa/head_color.jpg', false) };
+    // (the body keeps its picture: a new jacket is dyed from it, disguise.js)
+    const own = { body: await textures.colour('/freehaven/assets/models/people/rafa/body_color.jpg', false), head: once(await textures.colour('/freehaven/assets/models/people/rafa/head_color.jpg', false)) };
     this.templates[HERO].scene.traverse((o) => {
       if (!o.isMesh) return;
       const swap = (m) => {
         const part = /body$/.test(m.name) ? 'body' : /head$/.test(m.name) ? 'head' : null;
         if (!part) return m;
         const made = m.clone();
+        this.maps.delete(m.map);         // what the model came in is not seen
         made.map = own[part];
+        this.maps.add(own[part]);
         return made;
       };
       o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
@@ -199,10 +205,16 @@ export class Cast {
     g.scene.traverse((o) => {
       if (!o.isMesh) return;
       o.frustumCulled = false;      // a skinned mesh's box does not follow it
+      // some came with every corner coloured white and spare picture coordinates:
+      // nothing to see, but another set of shaders to compile when one first walks up
+      const { color } = o.geometry.attributes, full = color?.normalized ? 2 ** (8 * color.array.BYTES_PER_ELEMENT) - 1 : 1, plain = !color?.array.some((v) => v < full * 0.98);
+      for (const extra of ['color_1', 'uv1', 'uv2', plain && 'color']) if (extra) o.geometry.deleteAttribute(extra);
       for (const m of [o.material].flat()) {
+        if (plain) m.vertexColors = false;
         if (m.transparent) {
           m.transparent = false; m.alphaTest = 0.4; m.depthWrite = true;
-          if (m.map) { if (!combed.has(m.map)) combed.set(m.map, hair(m.map)); m.map = combed.get(m.map); }
+          // packed hair was combed when it was packed
+          if (m.map && !m.map.isCompressedTexture) { if (!combed.has(m.map)) combed.set(m.map, hair(m.map)); m.map = combed.get(m.map); }
         }
         if (m.map) maps.add(m.map);
         if (m.normalMap) fine.add(m.normalMap);
@@ -220,7 +232,7 @@ export class Cast {
       g.scene.traverse((o) => { if (o.isMesh) for (const m of [o.material].flat()) if (/(body|head|^[a-z]\d+)$/.test(m.name) && m.map) worn.add(m.map); });
       for (const t of worn) await halve(t);
     }
-    for (const t of maps) this.maps.add(t);
+    for (const t of maps) { t.anisotropy = 4; this.maps.add(once(t)); }
     this.templates[name] = { scene: g.scene, clips, gait: { ...measured[sex === 'm' ? 'f' : 'm'], ...measured[sex] } };
     return maps;
   }
@@ -687,12 +699,20 @@ export class Ped {
     const dx = x - this.pos.x, dz = z - this.pos.z;
     const far = Math.hypot(dx, dz);
     if (speed > 0 && far > 0.2) {
-      this.yaw += wrap(Math.atan2(dx, dz) - this.yaw) * damp(9, dt);
+      this.yaw += wrap(Math.atan2(dx, dz) + (this.aside > 0 ? this.asideWay * 1.3 : 0) - this.yaw) * damp(9, dt);
       speed *= this.health.pace();
       const step = Math.min(far, speed * dt);
       this.pos.x += Math.sin(this.yaw) * step;
       this.pos.z += Math.cos(this.yaw) * step;
+      const wx = this.pos.x, wz = this.pos.z;
       world.pushCircle(this.pos, 0.32, this.pos.y);
+      // held up by something: a step to one side for a moment, the way it sent him
+      const bx = this.pos.x - wx, bz = this.pos.z - wz;
+      if ((this.aside = (this.aside || 0) - dt) <= 0 && bx * Math.sin(this.yaw) + bz * Math.cos(this.yaw) < -step * 0.5) {
+        const off = bx * Math.cos(this.yaw) - bz * Math.sin(this.yaw);
+        this.asideWay = this.aside > -1.2 ? -(this.asideWay || 1) : Math.abs(off) > step * 0.1 ? Math.sign(off) : this.asideWay || (Math.random() < 0.5 ? 1 : -1);
+        this.aside = 0.7 + Math.random() * 0.5;
+      }
       this.person.move(speed);
     } else {
       this.person.move(0);
@@ -782,7 +802,8 @@ export class Crowd {
     for (let tries = 0; edges.length && tries < 40; tries++) {
       const edge = pick(edges);
       const s = Math.random() * edge.len, side = Math.random() < 0.5 ? 1 : -1;
-      this.nav.point(edge, 1, s, side * edge.walk, p);
+      if (!this.kerbs.has(edge, 1, side)) continue;
+      this.kerbs.walk(edge, 1, s, side, 0.5, p);
       const d = Math.hypot(p.x - at.x, p.z - at.z);
       // (nobody off the street wanders into the fenced yard)
       if (d > near && d < far && !this.world.inBuilding(p.x, p.z, 0.4) && !this.world.deckAt(p.x, p.z)) return { x: p.x, z: p.z, edge, s, side };
@@ -970,8 +991,7 @@ export class Crowd {
   #stroll(ped, dt) {
     if (!ped.edge) {
       ped.cross = ped.plan = null;
-      const n = this.nav.nearest(ped.pos.x, ped.pos.z);
-      Object.assign(ped, { edge: n.edge, dir: 1, s: n.s, side: (ped.pos.x - n.x) * -n.fz + (ped.pos.z - n.z) * n.fx > 0 ? 1 : -1 });
+      this.#settle(ped);
     }
     if (ped.cross) { this.#cross(ped, dt); return; }
     if (ped.act) {
@@ -979,15 +999,24 @@ export class Crowd {
       if ((ped.act.left -= dt) <= 0) ped.act = null;
       return;
     }
-    if (Math.random() < dt / 28) {
+    if (!ped.route && Math.random() < dt / 28) {
       const clip = ped.drunk ? 'idle_drunk' : pick(PASTIMES[ped.role] || PASTIMES.civilian);
       ped.act = { clip, left: 3.5 + Math.random() * 7 };
       return;
     }
-    const t = this.nav.point(ped.edge, ped.dir, Math.min(ped.edge.len, ped.s + 1.5), ped.side * (ped.edge.walk + (ped.off || 0)));
+    const t = this.kerbs.walk(ped.edge, ped.dir, Math.min(ped.edge.len, ped.s + 1.5), ped.side, ped.off || 0);
     const left = ped.walkTo(t.x, t.z, ped.speed, dt, this.world);
     if (left < 1.7) this.signals.advance(ped, ped.speed * dt * 1.6);
     else if (left > 14) ped.edge = null;
+  }
+
+  // back to the nearest pavement, from wherever they have ended up
+  #settle(ped) {
+    const { x, z } = ped.pos, n = this.nav.nearest(x, z, (e) => !e.fast && !e.quick && !e.ramp) || this.nav.nearest(x, z);
+    let side = (x - n.x) * -n.fz + (z - n.z) * n.fx > 0 ? 1 : -1;
+    if (!this.kerbs.has(n.edge, 1, side) && this.kerbs.has(n.edge, 1, -side)) side = -side;
+    const [a, b] = this.kerbs.ends(n.edge, 1, side), dir = Math.random() < 0.5 ? 1 : -1, s = clamp(n.s, a, b);
+    Object.assign(ped, { edge: n.edge, dir, s: dir > 0 ? s : n.edge.len - s, side: side * dir });
   }
 
   // at a kerb: wait for the white man, then over the stripes
@@ -998,7 +1027,7 @@ export class Crowd {
         if ((c.stuck = (c.stuck || 0) + dt) > 12) ped.edge = null;
         return;
       }
-      if (!lights.mayGo(c)) {
+      if (!lights.mayGo(c, dt)) {
         ped.person.play('idle', 0.3);
         ped.yaw += wrap(Math.atan2(c.x1 - c.x0, c.z1 - c.z0) - ped.yaw) * damp(6, dt);
         return;
@@ -1006,26 +1035,40 @@ export class Crowd {
       c.go = true;
       c.stuck = 0;
     }
+    // a car he would walk into goes by first
+    if (ped.hold > 0) {
+      ped.hold -= dt;
+      ped.person.move(0);
+      return;
+    }
     if (ped.walkTo(c.x1, c.z1, lights.hurry(c, ped.pos.x, ped.pos.z, ped.speed), dt, this.world) < 0.8) {
       Object.assign(ped, c.next);
       ped.cross = null;
     } else if ((c.stuck += dt) > 45) ped.edge = null;
   }
 
-  // on the way to work, or home from it
+  // on the way to work, or home from it: along the pavements and over at the
+  // corners like anyone, then in at the door
   #commute(ped, dt) {
-    const route = ped.route;
-    const next = route.way[route.leg];
-    if (!next) { ped.arrived = true; return; }
-    const left = ped.walkTo(next[0], next[1], ped.speed, dt, this.world);
-    // round a corner of a building, or past it if it cannot be reached
-    route.stuck = left > (route.last ?? 1e9) - ped.speed * dt * 0.3 ? (route.stuck || 0) + dt : 0;
-    route.last = left;
-    if (left < 1.4 || route.stuck > 2.5) {
-      route.leg += route.step;
-      route.stuck = 0;
-      route.last = null;
+    const r = ped.route, last = r.steps.length - 1;
+    if (r.door != null) {
+      if (ped.walkTo(r.x, r.z, ped.speed, dt, this.world) < 1.3 || (r.door += dt) > 14) ped.arrived = true;
+      return;
     }
+    if (ped.edge && ped.edge !== r.steps[r.leg]?.edge) {
+      const k = r.steps.findIndex((step) => step.edge === ped.edge);
+      if (k < 0) { if (!ped.cross) { ped.route = null; return; } } else r.leg = k;
+    }
+    if (!ped.edge) { ped.route = null; return; }
+    if (r.leg === last && !ped.cross) {
+      const s = ped.dir > 0 ? r.s : ped.edge.len - r.s, stop = Math.min(s, ped.plan ? ped.plan.at - 0.5 : 1e9);
+      if (ped.s >= stop) {
+        if (ped.side * ped.dir === r.side || r.over) { r.door = 0; return; }
+        r.over = true;                     // it is on the far side of the street
+        ped.cross = this.signals.straight(ped);
+      }
+    }
+    this.#stroll(ped, dt);
   }
 
   #flee(ped, dt) {
@@ -1036,9 +1079,18 @@ export class Crowd {
       ped.person.play(ped.react, 0.3);
       return;
     }
-    const dx = ped.pos.x - ped.threat.x, dz = ped.pos.z - ped.threat.z;
-    const d = Math.hypot(dx, dz) || 1;
-    ped.walkTo(ped.pos.x + dx / d * 5, ped.pos.z + dz / d * 5, 4.2, dt, this.world);
+    const { x, z } = ped.pos, dx = x - ped.threat.x, dz = z - ped.threat.z;
+    // away from it, but not blindly out into the traffic
+    if ((ped.veer = (ped.veer || 0) - dt) <= 0) {
+      ped.veer = 0.25;
+      const way = Math.atan2(dx, dz), road = this.kerbs.surface(x, z) === 1, reach = road ? 6 : 2.4;
+      ped.away = way;
+      for (const turn of [0, 0.6, -0.6, 1.1, -1.1, 1.6, -1.6]) {
+        const what = this.kerbs.surface(x + Math.sin(way + turn) * reach, z + Math.cos(way + turn) * reach);
+        if (road ? what === 2 : what !== 1) { ped.away = way + turn; break; }
+      }
+    }
+    ped.walkTo(x + Math.sin(ped.away) * 5, z + Math.cos(ped.away) * 5, 4.2, dt, this.world);
     if (ped.timer <= 0) { ped.state = 'walk'; ped.edge = null; }
   }
 

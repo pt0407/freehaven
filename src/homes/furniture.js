@@ -1,11 +1,28 @@
 // The loose things in open rooms: the forge's scans, each drawn once for all the
 // places it stands. A model is fetched the first time a room has one.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const MOST = 48, SIDE = 512;
 export class Furniture {
   constructor(scene) { this.scene = scene; this.kinds = new Map(); this.loader = new GLTFLoader(); this.rooms = []; }
+
+  // a speck of each sort of material they come in, as they are laid out in their files
+  samples() {
+    const dot = new THREE.DataTexture(new Uint8Array(4).fill(255), 1, 1), g = new THREE.BufferGeometry();
+    dot.needsUpdate = true;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+    g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(new Int16Array(12), 4), 3, 0, true));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(6), 2));
+    g.setIndex([0, 1, 2]);
+    const most = { aoMap: dot, roughnessMap: dot, metalnessMap: dot, side: THREE.DoubleSide }, clear = { transparent: true, depthWrite: false };
+    return [{ map: dot, normalMap: dot }, { map: dot }, { map: dot, normalMap: dot, ...clear }, clear].map((own) => {
+      const mesh = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ ...most, ...own }), 1);
+      mesh.castShadow = mesh.receiveShadow = true;
+      return mesh;
+    });
+  }
 
   // `rooms`: [{ matrix, things: [[id, x, y, z, yaw, size]] }]
   set(rooms) {
@@ -55,6 +72,6 @@ export class Furniture {
     c.width = Math.round(from.width * s); c.height = Math.round(from.height * s);
     c.getContext('2d').drawImage(from, 0, 0, c.width, c.height);
     const n = t.clone(); n.source = new (THREE.TextureSource || THREE.Source)(c); n.needsUpdate = true; from.close?.();
-    return (t.userData.small = n);
+    return (t.userData.small = once(n));
   }
 }

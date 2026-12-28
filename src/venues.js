@@ -5,6 +5,7 @@
 // A lot is measured from its street front: u across (metres, 0 in the middle),
 // d back into the lot, y up.
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { atlas } from './street/atlas.js';
 import { Mesher, tint } from './street/kit.js';
 import { wear } from './street/ground.js';
@@ -21,7 +22,7 @@ function canvasTexture(width, height, draw, repeat) {
   const c = document.createElement('canvas');
   c.width = width; c.height = height;
   draw(c.getContext('2d'), width, height);
-  const t = new THREE.CanvasTexture(c);
+  const t = once(new THREE.CanvasTexture(c));
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;

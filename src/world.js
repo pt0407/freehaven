@@ -398,7 +398,7 @@ export class World {
 
   // the survey has few lamps: stand one every so often along the curbs as well
   #lampSpots(surveyed, curbs) {
-    const APART = 27;
+    const APART = 23;
     const lamps = surveyed.map(([x, z]) => ({ x, z, yaw: 0 }));
     const grid = new Map();
     const key = (x, z) => `${Math.floor(x / APART)}|${Math.floor(z / APART)}`;
@@ -475,6 +475,22 @@ export class World {
     for (const [list, kind] of [[lamps, 'post'], [hydrants, 'hydrant'], [bins, 'bin'], [benches, 'bench']]) {
       for (const item of list) this.props.push(Object.assign(item, { kind }));
     }
+  }
+
+  // the made models in place of the plain ones, once there is a workshop to ask (forge/shelf.js)
+  async refit(shelf, geometry) {
+    const none = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
+    const [material] = shelf.loose();
+    // the plain lamps reach out along x, the made ones along z
+    await Promise.all([['post', 'roadlamp', '5.9 0.9', Math.PI / 2], ['hydrant', 'hydrant', '', 0], ['bin', 'wirebasket', '', 0], ['bench', 'bench', '', 0]].map(async ([kind, family, words, turn]) => {
+      const model = await shelf.fetch(family, 3, words); if (!model?.out[0].solid) return;
+      const shape = geometry(model.out[0].solid), seen = new Set(); if (turn) shape.rotateY(turn);
+      for (const prop of this.props) if (prop.kind === kind) prop.parts.forEach(({ mesh }, i) => {
+        if (seen.has(mesh)) return;
+        seen.add(mesh); mesh.geometry = i ? none : shape; mesh.material = material; mesh.receiveShadow = true;
+        if (i) { mesh.count = 0; mesh.visible = false; this.culled = this.culled.filter((c) => c.mesh !== mesh); } else mesh.computeBoundingSphere();
+      });
+    }));
   }
 
   // ---- trees: only those near enough are drawn ----

@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { farMaterial } from './bldgen/materials.js';
 import { NIGHT } from './world.js';
 import { WIDE, flat } from './scale.js';
+import { once, pace, settled, settledBatch } from './pace.js';
 import { clip } from './giga/clip.js';
 import { carriages, PACE } from './giga/net.js';
 import { lie } from './giga/land.js';
@@ -36,6 +37,16 @@ function geometry(soup) {
   return g;
 }
 
+// the corners of n by n squares, two triangles to each
+const sheets = new Map();
+function quads(n) {
+  let list = sheets.get(n);
+  if (list) return list;
+  sheets.set(n, (list = new Uint16Array(n * n * 6)));
+  for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i; list.set([a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2], k); k += 6; }
+  return list;
+}
+
 export class StateMap {
   constructor(scene, world, nav) {
     this.scene = scene;
@@ -45,6 +56,7 @@ export class StateMap {
     this.pending = new Set();
     this.failed = new Set();
     this.ready = [];
+    this.todo = [];               // streets that have come since their square went up
     this.wait = 0;
     this.have = null;
   }
@@ -99,11 +111,15 @@ export class StateMap {
     const map = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255]), 1, 1);
     map.colorSpace = THREE.SRGBColorSpace;
     map.needsUpdate = true;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshStandardMaterial({ map, normalMap: this.grain, roughness: 0.95 }));
-    const far = new THREE.BatchedMesh(1, 4, 6, new THREE.MeshStandardMaterial({ map, roughness: 0.95 }));
+    const flat = new THREE.PlaneGeometry(0.01, 0.01);
+    const ground = new THREE.Mesh(flat, new THREE.MeshStandardMaterial({ map, normalMap: this.grain, roughness: 0.95 }));
+    const own = this.giga ? [new THREE.Mesh(flat, groundMaterial(map, new Uint8Array(1), 1))] : [];
+    for (const m of own) m.receiveShadow = true;
+    const far = new THREE.BatchedMesh(1, 4, 6, this.giga ? farGround(map, 1) : new THREE.MeshStandardMaterial({ map, roughness: 0.95 }));
     far.addInstance(far.addGeometry(ground.geometry));
     ground.receiveShadow = far.receiveShadow = true;
-    return [walls, ground, far];
+    const pond = this.#pond({ position: new Float32Array(12), index: new Uint16Array(3) });
+    return [walls, ground, ...own, far, pond];
   }
 
   #wanted(at) {
@@ -121,9 +137,15 @@ export class StateMap {
     return out.sort((a, b) => (a.d + a.level * 50) - (b.d + b.level * 50));
   }
 
-  update(dt, at) {
+  update(dt, at, budget = pace.left(3)) {
     if (!this.have) return;
-    if (this.ready.length) this.#build(this.ready.shift());     // one upload a frame
+    // a square goes up a step at a time, over as many frames as it needs
+    const until = performance.now() + budget;
+    while (this.job ||= this.todo.shift() || (this.ready.length ? this.#build(this.ready.shift()) : null)) {
+      this.rest = false;
+      if (pace.step('tile', this.job)) this.job = null;
+      if (performance.now() >= until || (this.rest && budget < 20)) break;
+    }
     this.wait -= dt;
     if (this.wait > 0) return;
     this.wait = 0.25;
@@ -183,9 +205,11 @@ export class StateMap {
     }
   }
 
-  #build({ key, out }) {
-    this.pending.delete(key);
-    if (this.tiles.has(key)) return;
+  // the one going up, all at once
+  #finish() { while (this.job && !this.job.next().done); this.job = null; }
+
+  *#build({ key, out }) {
+    if (this.tiles.has(key)) { this.pending.delete(key); return; }
     const { level, ix, iz, size, grid, pixels } = out;
     const tile = { level, x0: ix * size, z0: iz * size, size, grid, heights: out.heights, water: out.water, wetPixels: out.wetPixels || pixels, pixels, bitmap: out.bitmap, buildings: out.buildings, climate: out.climate, meshes: [] };
     const centre = new THREE.Vector3(tile.x0 + size / 2, level ? -2.5 : 0, tile.z0 + size / 2);
@@ -196,7 +220,7 @@ export class StateMap {
     map.generateMipmaps = true;
     map.anisotropy = 4;
     map.needsUpdate = true;
-    tile.map = map;
+    tile.map = once(map);
     const paint = !level && out.roads ? groundMaterial(map, out.woods, size) : level && this.giga ? farGround(map, size) : new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
     if (!level && !out.roads) {
       // the map is coarse underfoot: a tiled grain gives it a surface
@@ -206,25 +230,17 @@ export class StateMap {
     tile.paint = paint;
 
     const terrain = (i0, j0, n) => {          // a patch of n by n quads of the height grid
-      const position = [], uv = [], index = [];
-      for (let j = j0; j <= j0 + n; j++) {
-        for (let i = i0; i <= i0 + n; i++) {
-          const k = j * grid + i;
-          position.push(out.position[k * 3], out.position[k * 3 + 1], out.position[k * 3 + 2]);
-          uv.push(out.uv[k * 2], out.uv[k * 2 + 1]);
-        }
-      }
-      for (let j = 0; j < n; j++) {
-        for (let i = 0; i < n; i++) {
-          const a = j * (n + 1) + i;
-          index.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
-        }
-      }
+      const cut = (from, wide) => {
+        if (n === grid - 1) return new THREE.BufferAttribute(from, wide);
+        const to = new Float32Array((n + 1) * (n + 1) * wide);
+        for (let j = 0; j <= n; j++) to.set(from.subarray(((j0 + j) * grid + i0) * wide, ((j0 + j) * grid + i0 + n + 1) * wide), j * (n + 1) * wide);
+        return new THREE.BufferAttribute(to, wide);
+      };
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      g.setIndex(index);
-      g.computeVertexNormals();
+      g.setAttribute('position', cut(out.position, 3));
+      g.setAttribute('uv', cut(out.uv, 2));
+      g.setAttribute('normal', cut(out.normal, 3));
+      g.setIndex(new THREE.BufferAttribute(quads(n), 1));
       return g;
     };
     const place = (mesh, shadows) => {
@@ -233,9 +249,16 @@ export class StateMap {
       mesh.castShadow = shadows;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrix();
+      mesh.visible = false;
       this.scene.add(mesh);
       tile.meshes.push(mesh);
       return mesh;
+    };
+    // seen from here on, and sent to the chip now rather than when he first turns to it
+    const reveal = (mesh) => {
+      mesh.visible = true;
+      mesh.frustumCulled = false;
+      mesh.onAfterRender = () => { mesh.frustumCulled = true; mesh.onAfterRender = () => {}; };
     };
     const batchOf = (soups) => {
       const vertices = soups.reduce((sum, s) => sum + (s ? s.position.length / 3 : 0), 0);
@@ -244,72 +267,111 @@ export class StateMap {
     };
     const add = (batch, soup) => (soup ? batch.addGeometry(geometry(soup)) : null);
     const identity = new THREE.Matrix4();
+    this.renderer?.initTexture(map);
+    yield 'picture';
     const show = (batch, id) => { const i = batch.addInstance(id); batch.setMatrixAt(i, identity); return i; };
 
     if (level === 0) {
-      place(new THREE.Mesh(terrain(0, 0, grid - 1), paint), false);
-      const batch = batchOf([...out.full, ...out.far]);
+      place(new THREE.Mesh(settled(terrain(0, 0, grid - 1)), paint), false);
+      yield 'ground';
+      const batch = batchOf([...out.full, ...out.far]), sizes = [];
       tile.batch = batch;
-      tile.pieces = out.full.map((soup, k) => {
+      tile.pieces = [];
+      yield 'room';
+      for (const [k, soup] of out.full.entries()) {
         const p = { i: k % 6, j: Math.floor(k / 6), tag: `${key}/${k}`, walls: out.walls[k], solid: false,
           full: batch && add(batch, soup), far: batch && add(batch, out.far[k]), instance: null };
-        if (p.full != null) p.instance = show(batch, p.full);
-        return p;
-      });
+        if (p.full != null) { p.instance = show(batch, p.full); sizes.push(soup.bounds); }
+        if (p.far != null) sizes.push(out.far[k].bounds);
+        tile.pieces.push(p);
+        if (k % 4 === 3) yield 'pieces';
+      }
       if (batch) {
         batch.customDepthMaterial = this.depth;
-        place(batch, true);
+        place(settledBatch(batch, sizes.length, sizes), true);
       }
       if (out.pond) place(this.#pond(out.pond), false);
-      this.listener?.addSquare(key, out.records, ix, iz, size, !!out.roads);
+      yield 'batch';
+      if (this.listener) yield* this.listener.addSquare(key, out.records, ix, iz, size, !!out.roads);
+      yield 'plots';
       if (out.roads) {
         tile.made = true;
-        this.nav.addChunk(key, out.roads);
-        this.listener?.addRoads(key, out.roads);
+        yield* this.nav.adding(key, out.roads);
+        yield 'streets';
+        if (this.listener) yield* this.listener.laying(key, out.roads);
+        yield 'roads';
         this.homes?.addSquare(key, tile, out.lots);
+        yield 'homes';
         this.woods?.addSquare(key, tile, out.woods, out.trees);
+        yield 'woods';
         this.dressing?.addSquare(key, tile, out.dress, out.woods, this.homes.squares.get(key), out.over, out.viaducts || []);
+        yield 'dressing';
         this.bridges?.addSquare(key, out.over);
+        yield 'bridges';
         this.viaducts?.addSquare(key, out.viaducts);
-      } else if (out.woods) this.woods?.addSquare(key, tile, out.woods, []);
+        yield 'viaducts';
+      } else if (out.woods) { this.woods?.addSquare(key, tile, out.woods, []); yield 'woods'; }
     } else {
       const n = (grid - 1) / 8;
-      const patches = [];
-      for (let k = 0; k < 64; k++) patches.push(terrain((k % 8) * n, Math.floor(k / 8) * n, n));
       const ground = new THREE.BatchedMesh(64, 64 * (n + 1) * (n + 1), 64 * n * n * 6, paint);
-      const batch = batchOf(out.full);
+      const batch = batchOf(out.full), sizes = [], patches = [];
       const per = size / this.sizes[0] / 8;      // one cell is one near square
       tile.ground = ground;
       tile.batch = batch;
-      tile.cells = patches.map((g, k) => ({
-        x: ix * 8 * per + (k % 8), z: iz * 8 * per + Math.floor(k / 8),
-        ground: show(ground, ground.addGeometry(g)),
-        solid: batch && out.full[k] ? show(batch, add(batch, out.full[k])) : null,
-      }));
-      place(ground, false);
-      if (batch) place(batch, false);
+      tile.cells = [];
+      yield 'room';
+      for (let k = 0; k < 64; k++) {
+        const g = terrain((k % 8) * n, Math.floor(k / 8) * n, n), soup = batch && out.full[k];
+        tile.cells.push({
+          x: ix * 8 * per + (k % 8), z: iz * 8 * per + Math.floor(k / 8),
+          ground: show(ground, ground.addGeometry(g)),
+          solid: soup ? show(batch, add(batch, soup)) : null,
+        });
+        if (soup) sizes.push(soup.bounds);
+        g.computeBoundingBox();
+        g.computeBoundingSphere();
+        patches.push([...g.boundingBox.min, ...g.boundingBox.max, g.boundingSphere.radius]);
+        if (k % 8 === 7) yield 'cells';
+      }
+      place(settledBatch(ground, 64, patches), false);
+      yield 'ground';
+      if (batch) place(settledBatch(batch, sizes.length, sizes), false);
     }
+    // the ground first; what stands on it in the frames after, one thing to send in each
+    this.pending.delete(key);
     this.tiles.set(key, tile);
     this.wait = 0;
+    const [first, ...others] = tile.meshes;
+    reveal(first);
     if (!level && !out.roads && this.roads.has(`${ix},${iz}`)) this.#streets(key, tile, `${ix}_${iz}`);
+    for (const mesh of others) { this.rest = true; yield 'shown'; reveal(mesh); }
   }
 
   async #streets(key, tile, name) {
     const response = await fetch(`/freehaven/state/roads/${name}.json`);
     if (!response.ok) return;
     const roads = await response.json();
+    if (this.tiles.get(key) !== tile) return;    // no longer wanted
+    this.todo.push(this.#lay(key, tile, roads));
+  }
+
+  *#lay(key, tile, roads) {
+    if (this.tiles.get(key) !== tile) return;
+    tile.laying = true;
     for (const road of roads) { road[1] *= WIDE; flat(road[4]); }
+    yield 'streets';
     // and the ones that lead on out of the city
     for (const [[label, kind], pts] of this.links || []) for (const run of clip(pts, tile.x0, tile.z0, tile.size)) {
       const title = label.replace('I-', 'INTERSTATE ').toUpperCase();
       if (kind) roads.push([1, 12, 0, title, run.flat(), 0, 1, { pace: PACE.country }]); else roads.push(...carriages(run, title, run[0][0] === pts[0][0] && run[0][1] === pts[0][1] ? pts[0] : null));
     }
-    if (this.tiles.get(key) !== tile) return;    // no longer wanted
-    this.nav.addChunk(key, roads);
-    this.listener?.addRoads(key, roads);
+    yield* this.nav.adding(key, roads);
+    if (this.listener) yield* this.listener.laying(key, roads);
+    tile.laying = false;
   }
 
   #drop(key, tile) {
+    if (tile.laying) this.#finish();       // half its streets are in
     this.nav.dropChunk(key);
     this.listener?.removeSquare(key);
     if (tile.made) this.homes?.removeSquare(key);
@@ -383,16 +445,18 @@ export class StateMap {
   // the recipes changed how much ground buildings take: lay the streets out again
   remake(recipes) {
     for (const w of this.workers) w.postMessage({ recipes });
+    this.#finish();
     for (const [key, tile] of [...this.tiles]) if (tile.made) this.#drop(key, tile);
     this.wait = 0;
   }
 
   // forget everything: he is somewhere else, and so is this map's zero
   shift(fx, fz) {
+    this.#finish();
     for (const [key, tile] of [...this.tiles]) this.#drop(key, tile);
     this.fx = fx; this.fz = fz;
     this.era = (this.era || 0) + 1;
-    this.ready.length = 0; this.pending.clear(); this.failed.clear();
+    this.ready.length = this.todo.length = 0; this.pending.clear(); this.failed.clear();
     // the hand-made city stands only where New York is
     const away = !!(fx || fz);
     this.city ||= { ...CITY };

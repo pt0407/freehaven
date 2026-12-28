@@ -29,8 +29,12 @@ float fbm2(vec2 p) { return noise2(p) * 0.55 + noise2(p * 2.17 + 7.3) * 0.3 + no
 float turb2(vec2 p) { return abs(noise2(p) * 2.0 - 1.0) * 0.65 + abs(noise2(p * 2.3 + 5.1) * 2.0 - 1.0) * 0.35; }
 `;
 
+// which of it is in the shaders at all: normal mode is compiled without, since
+// even code that is never run makes the rest slower
+const patched = new Set();
 function patch(material, key, change) {
   const before = material.onBeforeCompile;
+  patched.add(material);
   material.onBeforeCompile = (shader, renderer) => {
     before?.call(material, shader, renderer);
     for (const name in U) shader.uniforms[name] = U[name];
@@ -45,8 +49,10 @@ function patch(material, key, change) {
   vAt = (modelMatrix * at).xyz; }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vAt;\nuniform float ultra;\nuniform float time;\nuniform sampler2D mirror;\nuniform mat4 toMirror;\nuniform vec3 sunView;\nuniform vec3 sunLight;\nuniform vec3 bounce;\n${NOISE}`);
+    const on = U.ultra.value > 0.5 ? 'true' : 'false';
+    for (const part of ['vertexShader', 'fragmentShader']) shader[part] = shader[part].replaceAll('ultra > 0.5', on);
   };
-  material.customProgramCacheKey = () => `ultra-${key}`;
+  material.customProgramCacheKey = () => `ultra-${key}-${U.ultra.value > 0.5}`;
   material.needsUpdate = true;
 }
 
@@ -200,7 +206,9 @@ export class Ultra {
 
   set(on) {
     this.on = on;
+    const was = U.ultra.value;
     U.ultra.value = on ? 1 : 0;
+    if (was !== U.ultra.value) for (const material of patched) material.needsUpdate = true;
     this.extras.visible = on;
     this.game.sun.shadow.radius = on ? 4.5 : 2.5;       // softer edges, on the finer map
     this.littered.set(1e9, 0, 0);

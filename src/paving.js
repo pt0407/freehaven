@@ -67,12 +67,16 @@ class Sheet {
     this.pave.push(kind, half);
   }
 
-  geometry() {
-    const g = new THREE.BufferGeometry();
+  *geometry() {
+    const g = new THREE.BufferGeometry(), nor = new Int8Array(this.nor.length / 3 * 4);      // (in fours: the chip takes no threes of bytes, and the browser would repack them)
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(this.pos), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(this.nor.map((v) => Math.round(v * 127))), 3, true));
+    yield;
+    for (let i = 0, k = 0; i < nor.length; i += 4) for (let j = 0; j < 3; j++) nor[i + j] = Math.round(this.nor[k++] * 127);
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 4, true));
+    yield;
     g.setAttribute('flat2', new THREE.BufferAttribute(new Float32Array(this.flat), 2));
     g.setAttribute('pave', new THREE.BufferAttribute(new Float32Array(this.pave), 2));
+    yield;
     g.computeBoundingSphere();
     return g;
   }
@@ -136,7 +140,7 @@ export function* pave({ x0, z0, wide, field, pieces, ground, skip, trims }) {
   for (let i = 0; i < n - 1; i += 16) for (let j = 0; j < n - 1; j += 16) todo.push([i, j, 16]);
   let turn = 0;
   while (todo.length) {
-    if (++turn % 40 === 0) yield;
+    if (++turn % 12 === 0) yield;
     const [i, j, size] = todo.pop(), h = size / 2, mid = look(i + h, j + h), f = F[mid], s = S[mid], reach = size * unit * 0.7072;
     const x = x0 + i * unit, z = z0 + j * unit, w = size * unit;
     if (skip(x + w / 2, z + w / 2)) { if (size > 4 && !skip(x, z) | !skip(x + w, z + w) | !skip(x + w, z) | !skip(x, z + w)) for (const a of [0, h]) for (const b of [0, h]) todo.push([i + a, j + b, h]); continue; }
@@ -172,6 +176,7 @@ export function* pave({ x0, z0, wide, field, pieces, ground, skip, trims }) {
 
   // ---- paint ----
   for (const { road, from: here, to: there } of pieces) {
+    yield;
     const { pts, width } = road, half = width / 2, { lengths, a, b, quick } = trims(road), total = lengths.at(-1);
     if (total < 1) continue;
     const at = (s, offset) => {
@@ -190,6 +195,7 @@ export function* pave({ x0, z0, wide, field, pieces, ground, skip, trims }) {
         for (const [s, o] of [[p, o0], [q, o1], [q, o0], [p, o0], [p, o1], [q, o1]]) { const [x, z] = at(s, o); sheet.put(x, ground(x, z) + y, z, 0, 1, 0, s, o, kind, half); }
       }
     };
+    yield;
     const from = a ? a + 4.8 : 0, to = total - (b ? b + 4.8 : 0), lanes = road.tread ? 3 : quick && width < 8 ? 1 : road.oneway ? Math.floor(width / 3.6) : Math.floor(width / 7.2) * 2, wide = road.tread * 2 || width;
     if (!road.oneway && width >= 8) for (const o of [-0.17, 0.06]) ribbon(YELLOW, from, to, o, o + 0.11);
     if (BUSES.test((road.name || '').toUpperCase()) && width > 24 && !quick) ribbon(RED, from, to, half - 6.2, half - 2.9, PAINT - 0.004);
@@ -221,18 +227,15 @@ export function* pave({ x0, z0, wide, field, pieces, ground, skip, trims }) {
       }
     }
   }
-  return sheet.pos.length ? sheet.geometry() : null;
+  yield;
+  return sheet.pos.length ? yield* sheet.geometry() : null;
 }
 
 // ---- what it looks like ----
 
 const LOOKS = `
-float grit(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float blotch(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y);
-}
+#define grit shHash
+#define blotch shNoise
 float stroke(float d, float w, float px) { return (1.0 - smoothstep(w, w + max(px, 0.004), abs(d))) * min(1.0, w * 2.0 / max(px, 0.0001)); }
 #define TARMAC (vPave.x < 0.5)
 varying vec2 vFlat, vWhere;

@@ -71,7 +71,7 @@ export class Guns {
         if (was && !ped.alive) { killed = true; if (hit.head) this.head = true; }
       } else if (hit.type === 'car') {
         hit.target.byPlayer = true;
-        hit.target.byPlayer = true;
+        hit.target.blame = game.fleet.time;
         game.harm(hit.target, power);
         game.fx.sparks(at.x, at.y, at.z, 4);
         if (i < 2) game.sound.tone(2400 + Math.random() * 900, 0.04, 0.05, 700);

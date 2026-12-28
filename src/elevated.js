@@ -7,7 +7,7 @@
 // so a line of forty trains costs nothing until one of them is in sight.
 import * as THREE from 'three';
 import { WIDE } from './scale.js';
-import { pace, settled } from './pace.js';
+import { once, pace, settled } from './pace.js';
 import { KERB, ROADWAY } from './paving.js';
 import { Riders } from './elevated/riders.js';
 import { Mesh3, steelMaterial, viaduct, outline, platforms, way, car, plainCar, CAR, DECK, DEEP, LEGS, FLOOR, EDGE, BACK, HALF } from './elevated/steel.js';
@@ -173,7 +173,11 @@ export class Elevated {
     const mesh = new THREE.Mesh(m.geometry(), this.material);
     mesh.castShadow = mesh.receiveShadow = true;
     for (const all of [this.cars, this.glass, this.plain]) { all.count = 1; all.setMatrixAt(0, m4.makeScale(0, 0, 0)); all.instanceMatrix.needsUpdate = true; }
-    return [mesh];
+    // and as the length of it far off is drawn, many in one
+    const far = new THREE.BatchedMesh(1, 48, 72, this.material);
+    far.addInstance(far.addGeometry(mesh.geometry));
+    far.receiveShadow = true;
+    return [mesh, far];
   }
 
   // ---- the ground under it ----
@@ -333,7 +337,7 @@ export class Elevated {
     g.font = '700 40px Helvetica, Arial, sans-serif'; g.textBaseline = 'middle';
     g.fillStyle = '#fff'; g.textAlign = 'center'; g.fillText(line.name[0], 38, 43);
     g.textAlign = 'left'; g.fillText(stop.title, 78, 43, 420);
-    const map = new THREE.CanvasTexture(c);
+    const map = once(new THREE.CanvasTexture(c));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 8;
     const pos = [], uv = [], nor = [];
@@ -572,6 +576,15 @@ export class Elevated {
   #alighted() { this.game.hud.toast(this.last ? this.last : 'Mind the gap'); this.last = null; }
 
   // the floor he could be standing on up here, or null
+  // the railway right overhead
+  over(x, z, y) {
+    for (const line of this.about || []) {
+      const at = this.#place(line, x, z);
+      if (at && Math.abs(at.o) < 8 && line.height(at.s) > y + 2) return line;
+    }
+    return null;
+  }
+
   floor(x, z, y) {
     let best = null;
     const take = (h) => { if (h != null && y > h - 0.72 && (best == null || h > best)) best = h; };

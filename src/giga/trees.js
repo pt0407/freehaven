@@ -1,6 +1,7 @@
 // Our own trees, grown from numbers: trunk, limbs, boughs and thousands of
 // painted leaves on cards that are lit as one round crown. No model files.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 
 export const WIND = { value: 0 };
 const rnd = (seed) => { let s = seed * 9301 + 49297 >>> 0; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x6d2b79f5 >>> 0), ((s ^ (s >>> 13)) >>> 0) / 4294967296); };
@@ -21,7 +22,7 @@ function picture(w, h, paint, spill) {
   }
   const t = new THREE.DataTexture(out, w, h);
   t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true;
-  return t;
+  return once(t);
 }
 
 // a spray of leaves on their twigs. `tones` dark to light, `long` and `wide` of a leaf in pixels
@@ -87,7 +88,7 @@ function bark(kind) {
     const dx = (high[y * W + (x + 1) % W] - high[y * W + (x + W - 1) % W]) * 2.4, dy = (high[((y + 1) % H) * W + x] - high[((y + H - 1) % H) * W + x]) * 2.4, l = Math.hypot(dx, dy, 1);
     normal[i] = 127.5 - dx / l * 127; normal[i + 1] = 127.5 - dy / l * 127; normal[i + 2] = 127.5 + 127 / l; normal[i + 3] = 255;
   }
-  const make = (d, srgb) => { const t = new THREE.DataTexture(d, W, H); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
+  const make = (d, srgb) => { const t = new THREE.DataTexture(d, W, H); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return once(t); };
   return new THREE.MeshStandardMaterial({ map: make(colour, true), normalMap: make(normal), normalScale: new THREE.Vector2(1, 1), roughness: 0.95 });
 }
 

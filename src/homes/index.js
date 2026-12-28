@@ -8,6 +8,7 @@ import { Library } from './library.js';
 import { homeMaterial, paneMaterial, clearMaterial, dye, MOST } from './material.js';
 import { Furniture } from './furniture.js';
 import { Boards } from './boards.js';
+import { settledBatch } from '../pace.js';
 
 const CLOSE = 75, MIDDLE = 270, FAR = 1000, SOLID = 90, OPEN = 24;
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -38,6 +39,14 @@ export class Homes {
     this.boards = new Boards(scene, night);
   }
 
+  // a speck of what is in an open house and not on the street, for rehearse.js
+  samples() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(12), 4, true));
+    return [new THREE.Mesh(g, this.clear), ...this.furniture.samples()];
+  }
+
   async load() {
     await this.make(await (await fetch('/freehaven/recipes/buildings.json')).json());
     this.#listen();
@@ -64,6 +73,7 @@ export class Homes {
     this.panes = batch(glass, this.glass); this.panes.name = 'home windows';
     for (const x of this.models) { x.ids = x.solids.map((p) => this.batch.addGeometry(geometry(p))); x.room = x.inside && this.batch.addGeometry(geometry(x.inside)); x.pane = x.panes && this.panes.addGeometry(geometry(x.panes, true)); x.solids = x.inside = null; }
     for (const l of Object.values(this.leaves)) l.id = this.batch.addGeometry(geometry(l.pack));
+    settledBatch(this.batch, all.length); settledBatch(this.panes, glass.length);
     this.scene.add(this.batch, this.panes);
     this.at.set(1e9, 0, 0);
     this.took = performance.now() - t;

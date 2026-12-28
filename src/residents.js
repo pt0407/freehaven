@@ -88,36 +88,39 @@ export class Residents {
     r.done = -1;
   }
 
-  // along the pavements: the street route, moved off the middle of the road
+  // along the pavements: which streets, and how far down each
   #way(leg) {
-    const nav = this.game.nav, { from, to } = leg;
-    const street = nav.route(from, to, () => true) || [];
-    const way = [[from.x, from.z]];
-    for (let k = 0; k < street.length - 1; k++) {
-      const [x, z] = street[k];
-      const n = nav.nearest(x, z);
-      if (!n) continue;
-      const side = (from.x - n.x) * -n.fz + (from.z - n.z) * n.fx > 0 ? 1 : -1;
-      const off = (n.edge.walk || n.edge.width / 2 + 1.7) * side;
-      way.push([n.x - n.fz * off, n.z + n.fx * off]);
-    }
-    way.push([to.x, to.z]);
+    const { nav, kerbs } = this.game, { from, to } = leg;
+    const way = nav.route(from, to, (e) => !e.fast && !e.quick && !e.ramp);
+    leg.way = [];
+    leg.length = 1;
+    if (!way.steps || way.lost) return;
+    const { from: a, to: b } = way, side = (n, p) => ((p.x - n.x) * -n.fz + (p.z - n.z) * n.fx > 0 ? 1 : -1);
     let length = 0;
-    for (let k = 1; k < way.length; k++) length += Math.hypot(way[k][0] - way[k - 1][0], way[k][1] - way[k - 1][1]);
-    Object.assign(leg, { way, length });
+    leg.way = way.steps.map(({ edge, dir }, k) => {
+      const start = k ? 0 : dir > 0 ? a.s : edge.len - a.s, stop = k < way.steps.length - 1 ? edge.len : dir > 0 ? b.s : edge.len - b.s;
+      const step = { edge, dir, start, long: Math.max(0, stop - start) };
+      length += step.long;
+      return step;
+    });
+    leg.length = Math.max(1, length);
+    leg.side = side(a, from) * leg.way[0].dir;          // the pavement his own door is on
+    // the door he is going to: which street, how far down it and on which side
+    leg.goal = { edge: b.edge, s: b.s, side: side(b, to), x: to.x, z: to.z };
+    if (leg.way.some((step) => !kerbs.has(step.edge, step.dir, leg.side))) leg.way = [];
   }
 
-  // how far along that is, and which point of the way comes next
+  // how far along that is, and which street of the way it is on
   #along(leg, share) {
+    const { kerbs } = this.game;
     let left = leg.length * share;
-    for (let k = 1; k < leg.way.length; k++) {
-      const [ax, az] = leg.way[k - 1], [bx, bz] = leg.way[k];
-      const span = Math.hypot(bx - ax, bz - az);
-      if (left <= span) {
-        const t = span ? left / span : 0;
-        return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, leg: k };
-      }
-      left -= span;
+    for (let k = 0; k < leg.way.length; k++) {
+      const { edge, dir, start, long } = leg.way[k];
+      if (left > long && k < leg.way.length - 1) { left -= long; continue; }
+      const [lo, hi] = kerbs.ends(edge, dir, leg.side), s = Math.max(lo, Math.min(hi, start + Math.min(left, long)));
+      if (share < 0.02) return { x: leg.from.x, z: leg.from.z, leg: k, s };
+      const q = kerbs.walk(edge, dir, s, leg.side, 0.6);
+      return { x: q.x, z: q.z, leg: k, s };
     }
     return null;
   }
@@ -148,6 +151,7 @@ export class Residents {
       if (i < 0) continue;
       const leg = r.legs[i];
       if (!leg.way) { if (routes-- <= 0) continue; this.#way(leg); }
+      if (!leg.way.length) { r.done = i; continue; }
       const share = (clock.minutes - leg.start) / (leg.length / PACE);
       if (share >= 1) { r.done = i; continue; }
       const spot = this.#along(leg, share);
@@ -159,7 +163,8 @@ export class Residents {
       if (person.name.startsWith('police')) { crowd.spare.push(person); continue; }
       r.body = person.name;
       const ped = crowd.add(person, spot.x, spot.z);
-      ped.route = { way: leg.way, leg: spot.leg, step: 1 };
+      ped.route = { ...leg.goal, steps: leg.way, leg: spot.leg };
+      Object.assign(ped, { edge: leg.way[spot.leg].edge, dir: leg.way[spot.leg].dir, s: spot.s, side: leg.side, off: Math.random() * 2.4 - 0.6 });
       ped.speed = PACE * (/late|work at/.test(leg.why) ? 1.18 : 0.92 + Math.random() * 0.2);
       ped.person.style = Math.random() < 0.2 ? pick(['walk_stroll', 'walk_cool']) : null;
       ped.resident = r;

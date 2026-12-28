@@ -1,10 +1,13 @@
 // Cars: the generated models, how they drive and move on their springs, lane
 // traffic, parked cars, and what happens when they hit things.
 import * as THREE from 'three';
+import { back } from './nav.js';
+import { Drivers } from './drivers.js';
 import { AROUND, CarWorks, FLEET, MODELS, swingDoor } from './cargen/index.js';
 import { loadCatalog } from './cargen/editor.js';
 import { GROW } from './scale.js';
 import { NIGHT } from './world.js';
+import { CASTERS } from './shadows.js';
 import { abroad } from './day.js';
 import { clamp, damp, lerp, pick, wrap } from './util.js';
 
@@ -76,6 +79,7 @@ export class Garage {
     const caster = new THREE.Mesh(rig.t.far.paint, this.caster);
     caster.castShadow = true;
     caster.userData.shadow = true;
+    caster.layers.set(CASTERS);        // the sun sees it and the player does not
     rig.near.add(caster);
     return new Car(kind, rig, this.works);
   }
@@ -324,7 +328,7 @@ export class Car {
       }
       swingDoor(this.works, this.rig, d.at, name);
     }
-    this.works.lamps(this.rig, { brake: this.braking, flash: this.type === 'police' || this.trick?.siren ? 1 + (Math.floor(time * 5) % 2) : 0, on: this.type === 'parked' || this.type === 'wreck' ? 0 : NIGHT.value > 0.25 ? 2 : 1, back: this.type !== 'parked' && this.forward < -0.3, blink: this.blink && time % 0.8 < 0.45 ? this.blink : 0 });
+    this.works.lamps(this.rig, { brake: this.braking, flash: this.type === 'police' || this.trick?.siren ? 1 + (Math.floor(time * 5) % 2) : 0, on: this.type === 'parked' && !this.starting || this.type === 'wreck' ? 0 : NIGHT.value > 0.25 ? 2 : 1, back: this.type !== 'parked' && this.forward < -0.3, blink: this.blink && time % 0.8 < 0.45 ? this.blink : 0 });
   }
 
   #walls(world) {
@@ -382,6 +386,7 @@ export class Fleet {
   constructor(scene, garage, nav, world) {
     Object.assign(this, { scene, garage, nav, world });
     this.cars = [];
+    this.drivers = new Drivers(this);
     this.traffic = 20;
     this.parked = 16;
     this.onCrash = () => {};
@@ -407,6 +412,7 @@ export class Fleet {
   // top up the traffic and the parked cars round the player
   fill(at, near = 45, budget = 2, look = null) {
     let made = 0;
+    this.look = look;
     // nothing appears where he is looking, unless the street is still empty
     const seen = (x, z, far) => {
       if (!look || this.cars.length < 10) return false;
@@ -429,6 +435,7 @@ export class Fleet {
     const most = this.traffic - driving > 15 ? Math.max(budget, 5) : budget;
     for (let tries = 0; edges.length && driving < this.traffic && tries < 120 && made < most; tries++) {
       const edge = mine && Math.random() < 0.72 ? pick(fast) : pick(edges);
+      if (back(edge)) continue;
       // the avenues carry far more than the side streets, block for block
       if (Math.random() > Math.min(1, edge.len / 90) * (edge.quick || edge.width > 17 * GROW ? 1 : edge.ramp ? 0.12 : 0.45)) continue;
       const lane = Math.floor(Math.random() * this.nav.lanes(edge));
@@ -457,7 +464,7 @@ export class Fleet {
       // nobody leaves a car across the wash or the garage
       if (this.clear?.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 8)) continue;
       const car = this.add(this.garage.make(draw(mixAt(p.x, p.z).filter(([k]) => !['transit', 'taxi', 'ambulance', 'icecream'].includes(k)))));
-      car.place(p.x, p.z, Math.atan2(p.fx * side, p.fz * side), this.world);
+      car.place(p.x, p.z, Math.atan2(p.fx * side, p.fz * side), this.world, -1e4);
       parked++;
       made++;
     }
@@ -472,11 +479,14 @@ export class Fleet {
       for (const e of this.nav.around(at.x, at.z, 140, true)) if (!e.quick && !e.ramp) streets++;
       this.built = clamp((streets - 1) / 20, 0, 1);
     }
-    AROUND.town.value += (this.built - AROUND.town.value) * damp(0.8, dt);
+    this.drivers.untie(dt);
+    AROUND.town.value += ((AROUND.real ? 0 : this.built) - AROUND.town.value) * damp(0.8, dt);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const car = this.cars[i];
       const far = Math.hypot(car.pos.x - at.x, car.pos.z - at.z);
       if (far > ((this.reach || 190) > 190 ? 500 : 230) && car.type !== 'player' && car.type !== 'police' && !car.keep) { this.remove(car); continue; }
+      // hopelessly stuck, and out of his sight: it is somewhere else by now
+      if (car.still > 45 && car.type === 'traffic' && !car.keep && !car.berth && far > 50 && (far > 120 || this.look && ((car.pos.x - at.x) * this.look.x + (car.pos.z - at.z) * this.look.z) / far < 0.35)) { this.remove(car); continue; }
       car.mesh.visible = far < 170 || (this.reach || 190) > 190;
       // full detail close to, the plain shape further off
       const plain = car.type !== 'player' && far > (car.plain ? 34 : 40);
@@ -489,8 +499,9 @@ export class Fleet {
       if (car.type === 'script') { car.ai?.(dt); car.roll(dt, car.pace || 0, 0); car.mesh.rotation.y = car.yaw; }
       else if (car.type === 'traffic') {
         car.owed = (car.owed || 0) + dt;
-        // far off it is drawn as a plain shape, and 30 steps a second is plenty
-        if (far < 60 || car.owed > 0.03) { this.#rail(car, car.owed, people); car.owed = 0; }
+        // once a picture, though the driven ones take two steps to it; far off it
+        // is drawn as a plain shape, and 30 steps a second is plenty
+        if (car.owed > (far < 60 ? dt * 1.5 : 0.03)) { this.#rail(car, car.owed, people); car.owed = 0; }
       }
       else if (car.type === 'player') car.drive(dt, playerInput, this.world);
       else if (car.type === 'police') car.drive(dt, car.ai(dt), this.world);
@@ -519,6 +530,7 @@ export class Fleet {
 
   // along the lane, slowing for whatever is in front
   #rail(car, dt, people) {
+    if (!car.edge.pace) { this.drivers.drive(car, dt, people); return; }
     const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw);
     let want = this.#pace(car), queued = false;
     const quick = car.pace > 13;
@@ -541,6 +553,7 @@ export class Fleet {
       if (other === car) continue;
       const reach = car.halfL + other.halfL + 9 + (quick ? car.pace * 1.5 : 0);
       if (Math.abs(other.pos.x - car.pos.x) > reach + 26 || Math.abs(other.pos.z - car.pos.z) > reach + 26) continue;
+      if (Math.abs(other.pos.y - car.pos.y) > 2.5) continue;         // on the road under this one, or over it
       // one standing across the lane is as wide as it is long
       const turned = Math.abs(Math.sin(other.yaw) * fz - Math.cos(other.yaw) * fx);
       let d = ahead(other.pos.x, other.pos.z, reach, turned > 0.4 ? 0.7 + turned * (other.halfL - 0.9) : 0.7);
@@ -566,7 +579,7 @@ export class Fleet {
     }
     let someone = false;
     for (const p of people) {
-      const d = ahead(p.x, p.z, car.halfL + 13, 1.3);
+      const d = Math.abs(p.y - car.pos.y) < 2.5 && ahead(p.x, p.z, car.halfL + 13, 1.3);
       if (!d) continue;
       const room = Math.max(0, (d - car.halfL - 2) * 1.3);
       if (room < want) { want = room; someone = true; }
@@ -658,7 +671,7 @@ export class Fleet {
         const b = list[j];
         const reach = a.halfL + b.halfL;
         const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
-        if (a.tow === b || b.tow === a) continue;
+        if (a.tow === b || b.tow === a || a.free?.has(b) || b.free?.has(a)) continue;
         if (dx * dx + dz * dz > reach * reach || Math.abs(a.pos.y - b.pos.y) > 1.6) continue;
         if (a.type !== 'player' && a.type !== 'police' && b.type !== 'player' && b.type !== 'police' && a.speed < 3 && b.speed < 3) continue;
         let deep = 0, nx = 0, nz = 0;
@@ -683,6 +696,8 @@ export class Fleet {
         if (b.type === 'player') a.byPlayer = true;
         const closing = (a.vel.x - b.vel.x) * nx + (a.vel.y - b.vel.y) * nz;
         if (closing <= 0) continue;
+        // hit hard enough for what comes of it to be his doing
+        if (closing > 10) { if (a.type === 'player') b.blame = this.time; if (b.type === 'player') a.blame = this.time; }
         const k = closing * 1.3;
         a.vel.x -= nx * k * sa; a.vel.y -= nz * k * sa;
         b.vel.x += nx * k * sb; b.vel.y += nz * k * sb;

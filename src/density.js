@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLEET, MODELS } from './cargen/index.js';
 import { GROW } from './scale.js';
 import { levels } from './day.js';
+import { behind } from './signals.js';
 
 const PEOPLE = 430, CARS = 90;           // at the busiest, round about him
 
@@ -14,7 +15,8 @@ const WALK_R = 135, CURB_R = 170;        // how far out people and parked cars g
 const REAL_R = 23, REAL_MOST = 34;       // people in the flesh
 const CLOSE = 14;                        // nearer than this, nobody is a flat picture
 const SWAP_PARKED = 15, FAR_DRIVER = 44, DETAIL_R = 60;
-const SLOT = 6.3;                        // a parked car and the gap behind it
+const SLOT = 6.3;
+const KERBSIDE = 0.4;            // how much of the kerb is ever taken: a lined street hides everything on it                        // a parked car and the gap behind it
 
 const FACES = ['female_adult_01', 'female_adult_03', 'female_adult_05', 'female_adult_07', 'male_adult_01', 'male_adult_03',
   'male_adult_11', 'male_adult_05'];
@@ -29,7 +31,7 @@ const chance = (n) => {
   return ((t ^ (t >>> 16)) >>> 0) / 4294967296;
 };
 const m4 = new THREE.Matrix4(), quat = new THREE.Quaternion(), v3 = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
-const tint = new THREE.Color();
+const tint = new THREE.Color(), spot = {};
 
 // geometry for the batch: a colour of its own, or the car's paint
 function coat(source, painted) {
@@ -269,7 +271,10 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     const beat = this.wait <= 0;
     if (beat) {
       this.wait = 0.3;
-      this.streets = g.nav.around(p.x, p.z, WALK_R, false).filter((e) => !e.fast);
+      // only those whose pavements have been worked out, a few at a time
+      const all = g.nav.around(p.x, p.z, WALK_R, false).filter((e) => !e.fast && !e.quick);
+      g.kerbs.ready(all, this.jumped || !this.streets?.length ? 40 : 2);
+      this.streets = all.filter((e) => e.kerbs);
       this.#kerbs(p);
       this.jumped = false;
     }
@@ -310,8 +315,10 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     const kinds = [...this.shapes.keys()].filter((k) => k !== 'taxi' && k !== 'transit');
     const weights = kinds.map((k) => MODELS[k].weight || 1), total = weights.reduce((a, b) => a + b, 0);
     let fresh = 0;
+    const began = performance.now();
     for (const edge of near) {
       if (this.curbs.has(edge) || fresh > 14) continue;
+      if (!edge.kerbs && !this.jumped && performance.now() - began > 2.5) break;
       fresh++;
       const slots = [];
       this.curbs.set(edge, slots);
@@ -320,10 +327,13 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       const full = this.#full(edge);
       for (const side of [-1, 1]) {
         // nobody parks on a crossing: stay back the width of the street that crosses
+        // a narrow street going both ways has room for them along one side only
+        if (side < 0 && !edge.oneway && edge.width < 11.5) continue;
         for (let s = this.#corner(edge, edge.a), end = edge.len - this.#corner(edge, edge.b), k = 0; s < end; s += SLOT, k++) {
-          const n = seed + side * 7919 + k * 131;
-          const q = g.nav.point(edge, edge.oneway || 1, s + (chance(n + 1) - 0.5) * 0.5, side * (edge.width / 2 - 1.15));
-          if (!g.world.onRoad(q.x, q.z) || g.fleet.clear?.some((c) => Math.hypot(q.x - c.x, q.z - c.z) < 8)) continue;
+          const n = seed + side * 7919 + k * 131, at = s + (chance(n + 1) - 0.5) * 0.5, kerb = g.kerbs.berth(edge, at, side);
+          if (kerb == null) continue;
+          const q = g.nav.point(edge, 1, at, side * (kerb - 1.15));
+          if (g.kerbs.surface(q.x, q.z) !== 1 || g.fleet.clear?.some((c) => Math.hypot(q.x - c.x, q.z - c.z) < 8)) continue;
           let roll = chance(n + 2) * total, i = 0;
           while (i < kinds.length - 1 && (roll -= weights[i]) > 0) i++;
           const kind = kinds[i], colours = MODELS[kind].colours;
@@ -331,7 +341,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
           // on a two-way street each kerb faces its own way
           const face = edge.oneway ? 1 : side;
           // every space is remembered; who is in it depends on the hour
-          const slot = { x: q.x, z: q.z, y: g.world.floorAt(q.x, q.z), yaw: Math.atan2(q.fx * face, q.fz * face), kind, colour, roll: chance(n), id: null, car: null, gone: false };
+          const slot = { x: q.x, z: q.z, y: g.world.floorAt(q.x, q.z), yaw: Math.atan2(q.fx * face, q.fz * face), kind, colour, roll: chance(n), id: null, car: null, gone: false, edge, s: at, side, face, kerb };
           if (slot.roll <= full) this.#arrive(slot, p);
           slots.push(slot);
         }
@@ -344,7 +354,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     for (const [edge, slots] of this.curbs) {
       const full = this.#full(edge);
       for (const s of slots) {
-        if (s.car || s.gone) continue;
+        if (s.car || s.gone || s.busy) continue;
         const want = s.roll <= full;
         if (want !== (s.id != null) && moves > 0) {
           const dx = s.x - p.x, dz = s.z - p.z, d = Math.hypot(dx, dz) || 1;
@@ -362,7 +372,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   // the share of the spaces taken on this street at this hour
   #full(edge) {
     const mid = edge.pts[edge.pts.length >> 1];
-    return levels(mid[0], mid[1], this.game.clock).parked * settings.values.parked;
+    return levels(mid[0], mid[1], this.game.clock).parked * settings.values.parked * KERBSIDE;
   }
 
   #arrive(slot, p) {
@@ -374,9 +384,11 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   }
 
   #corner(edge, node) {
+    // nor on the stripes or at the line behind them, where drivers need to see
     let wide = 0;
     for (const { edge: other } of this.game.nav.at[node] || []) if (other !== edge && other.drive && other.name !== edge.name) wide = Math.max(wide, other.width);
-    return wide ? wide / 2 + 5.5 : 3.5;
+    const [x, z] = this.game.nav.nodes[node];
+    return wide ? wide / 2 + (wide < 8 ? 4 : behind(x, z) + 3) : 3.5;
   }
 
   #show(slot, p) {
@@ -390,11 +402,54 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     if (slot.id != null) this.#give(slot.id);
     slot.id = null;
     // an untouched one goes with its street; one he has moved stays where it is
-    if (slot.car && slot.car.type === 'parked' && !slot.car.keep && !this.#moved(slot)) this.game.fleet.remove(slot.car);
+    if (slot.car && slot.car.type === 'parked' && !slot.car.keep && !this.moved(slot)) this.game.fleet.remove(slot.car);
     slot.car = null;
   }
 
-  #moved(slot) {
+  // the car in a space, made real if it was only a picture
+  flesh(slot) {
+    if (slot.car || slot.id == null) return slot.car;
+    const g = this.game;
+    if (!g.fleet.free(slot.x, slot.z, 3.5)) return null;
+    const car = g.fleet.add(g.garage.make(slot.kind, slot.colour));
+    car.place(slot.x, slot.z, slot.yaw, g.world, slot.y);
+    slot.car = car;
+    this.batch.setVisibleAt(slot.id, false);
+    return car;
+  }
+
+  // it has been driven away: the space is free for the next one
+  vacate(slot) {
+    if (slot.id != null) this.#give(slot.id);
+    Object.assign(slot, { id: null, car: null, busy: false });
+  }
+
+  // somebody has parked in it
+  occupy(slot, car) {
+    const paint = car.rig.config.paint_color;
+    slot.id = this.#take();
+    Object.assign(slot, { car, kind: car.kind, x: car.pos.x, z: car.pos.z, y: car.pos.y, yaw: car.yaw, close: undefined,
+      colour: Array.isArray(paint) ? paint : [typeof paint === 'string' ? this.game.garage.works.colour(paint, 'paint', 0x888888) : paint ?? 0x888888, 0] });
+    if (slot.id == null || !this.shapes.has(slot.kind)) { if (slot.id != null) this.#give(slot.id); slot.id = null; slot.gone = true; return; }
+    this.batch.setColorAt(slot.id, tint.set(slot.colour[0]));
+    this.#show(slot, this.game.player.at);
+    this.batch.setVisibleAt(slot.id, false);
+  }
+
+  // one of the far-off crowd, in the flesh
+  promote(i) {
+    const w = this.walkers[i], { crowd } = this.game, person = crowd.named(this.faces[w.face]), ped = crowd.add(person, w.x, w.z);
+    Object.assign(ped, { edge: w.edge, s: w.s, side: w.side, dir: w.dir, off: w.off, cross: w.cross, plan: w.plan, over: w.over });
+    ped.speed = w.speed || 1.3;
+    ped.yaw = w.yaw;
+    ped.cop = ped.role === 'police';
+    person.style = Math.random() < 0.2 ? 'walk_stroll' : null;
+    if (!w.speed) ped.act = { clip: Math.random() < 0.5 ? 'phone' : 'idle', left: 5 + Math.random() * 20 };
+    this.walkers.splice(i, 1);
+    return ped;
+  }
+
+  moved(slot) {
     const c = slot.car;
     return c.type !== 'parked' || Math.hypot(c.pos.x - slot.x, c.pos.z - slot.z) > 0.6 || c.damage > 0;
   }
@@ -407,13 +462,13 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     let make = 3;
     for (const slots of this.curbs.values()) {
       for (const s of slots) {
-        if (s.gone || s.id == null) continue;
+        if (s.gone || s.id == null || s.busy) continue;
         const d = Math.hypot(s.x - p.x, s.z - p.z);
         if (s.car) {
           if (!here.has(s.car)) {
             // cleared away from afar, or taken off altogether
             if (d < reach) s.gone = true; else { s.car = null; this.batch.setVisibleAt(s.id, true); }
-          } else if (this.#moved(s)) s.gone = true;
+          } else if (this.moved(s)) s.gone = true;
           else if (d > reach + 9) {
             fleet.remove(s.car);
             s.car = null;
@@ -423,7 +478,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
           // something else is already standing there
           if (!fleet.free(s.x, s.z, 3.5)) { s.gone = true; this.batch.setVisibleAt(s.id, false); continue; }
           const car = fleet.add(g.garage.make(s.kind, s.colour));
-          car.place(s.x, s.z, s.yaw, g.world);
+          car.place(s.x, s.z, s.yaw, g.world, s.y);       // (where it stood, not up on a road that crosses over)
           s.car = car;
           this.batch.setVisibleAt(s.id, false);
           make--;
@@ -497,10 +552,13 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       const w = { edge, s: Math.random() * edge.len, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1,
         off: Math.random() * 3.8 - 1.2, face: Math.floor(Math.random() * this.faces.length), speed: this.#pace(),
         step: Math.random() * STEPS, size: 0.94 + Math.random() * 0.1, hurry: 0, yaw: 0, x: 0, y: 0, z: 0 };
+      if (!g.kerbs.has(edge, w.dir, w.side)) continue;
+      const [from, to] = g.kerbs.ends(edge, w.dir, w.side);
+      if (w.s < from || w.s > to) continue;
       this.#stand(w, true);
       const d = Math.hypot(w.x - p.x, w.z - p.z);
       // there is far more ground far off than near, and it is the near that is seen
-      if (d < near || d > WALK_R || Math.random() > 40 / d || g.world.inBuilding(w.x, w.z, 0.3) || g.world.deckAt(w.x, w.z) || g.nav.inRoad(w.x, w.z)) continue;
+      if (d < near || d > WALK_R || Math.random() > 40 / d || g.world.inBuilding(w.x, w.z, 0.3) || g.world.deckAt(w.x, w.z) || g.kerbs.surface(w.x, w.z) === 1) continue;
       // nobody turns up out of thin air close in front of him
       if (this.look && d < 48 && this.walkers.length > 60 && ((w.x - p.x) * this.look.x + (w.z - p.z) * this.look.z) / d > 0.4) continue;
       this.walkers.push(w);
@@ -523,8 +581,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
 
   // where he is on his pavement, and which way he faces
   #stand(w, snap, dt = 0) {
-    const nav = this.game.nav;
-    const q = nav.point(w.edge, w.dir, w.s, w.side * (w.edge.walk + w.off));
+    const q = this.game.kerbs.walk(w.edge, w.dir, w.s, w.side, w.off, spot);
     if (snap) { w.x = q.x; w.z = q.z; w.y = this.game.world.floorAt(q.x, q.z); } else {
       // rounding a corner without a jump
       const k = Math.min(1, dt * 3.5);
@@ -584,15 +641,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       }
       const sighted = aiming && d < 90 && (dx * this.look.x + dz * this.look.z) / (d || 1) > 0.995;
       if (d < CLOSE || (make > 0 && (sighted || (d < reach && flesh < REAL_MOST)))) {
-        const person = crowd.named(this.faces[w.face]);
-        const ped = crowd.add(person, w.x, w.z);
-        Object.assign(ped, { edge: w.edge, s: w.s, side: w.side, dir: w.dir, off: w.off, cross: w.cross, plan: w.plan, over: w.over });
-        ped.speed = w.speed || 1.3;
-        ped.yaw = w.yaw;
-        ped.cop = ped.role === 'police';
-        person.style = Math.random() < 0.2 ? 'walk_stroll' : null;
-        if (!w.speed) ped.act = { clip: Math.random() < 0.5 ? 'phone' : 'idle', left: 5 + Math.random() * 20 };
-        this.walkers.splice(i, 1);
+        this.promote(i);
         flesh++;
         make--;
       }

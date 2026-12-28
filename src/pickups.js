@@ -233,7 +233,8 @@ export class Pickups {
     if (this.gang) {
       const gang = this.gang;
       const d = Math.hypot(p.at.x - gang.x, p.at.z - gang.z);
-      if (!gang.hot && d < 20 && !p.dead) {
+      // (someone driving by is none of their business, and they would only end up under him)
+      if (!gang.hot && d < 20 && !p.dead && !p.car) {
         gang.hot = true;
         gang.foes.forEach((f, i) => { if (f.fighting) g.story.provoke(f, i === 0 && Math.random() < 0.6); });
         g.hud.toast('“Keep walking. This is not your building.”');

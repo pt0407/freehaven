@@ -9,6 +9,7 @@ import { rng } from '../util.js';
 import { atlas } from './atlas.js';
 import { Mesher } from './kit.js';
 import { THINGS, WALK, ROAD } from './things.js';
+import { asMade } from '../forge/pavement.js';
 
 import { WIDE, GROW } from '../scale.js';
 
@@ -416,11 +417,13 @@ export class Roadside {
   #raise(job, until) {
     const { cell, m } = job;
     while (job.at < cell.items.length) {
-      const item = cell.items[job.at++];
+      const item = cell.items[job.at++], made = this.dressing && asMade(item);
+      if (made) { job.made.push(...made); continue; }
       THINGS[item.type](m, item);
       if ((job.at & 7) === 0 && performance.now() > until) return false;
     }
     cell.meshes = [];
+    this.dressing?.addItems(`road:${cell.i}|${cell.j}`, job.made);
     for (const name of ['paint', 'solid', 'glow']) {
       if (m[name].empty) continue;
       const mesh = new THREE.Mesh(m[name].geometry(), this.materials[name]);
@@ -437,6 +440,7 @@ export class Roadside {
   #drop(cell) {
     for (const mesh of cell.meshes) { this.group.remove(mesh); mesh.geometry.dispose(); }
     cell.meshes = null;
+    this.dressing?.removeSquare(`road:${cell.i}|${cell.j}`);
     if (cell.walls.length) this.world.dropWalls(`road:${cell.i}|${cell.j}`);
   }
 
@@ -464,7 +468,7 @@ export class Roadside {
       if (!this.job) {
         const cell = this.wanted.pop();
         if (cell.meshes) continue;
-        this.job = { cell, at: 0, m: { paint: new Mesher(), solid: new Mesher(), glow: new Mesher() } };
+        this.job = { cell, at: 0, made: [], m: { paint: new Mesher(), solid: new Mesher(), glow: new Mesher() } };
       }
       if (this.#raise(this.job, until)) this.job = null;
       if (performance.now() > until) break;

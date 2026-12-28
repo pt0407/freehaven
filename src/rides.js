@@ -2,7 +2,7 @@
 // along the pavements for him to take, and other people already out on them.
 import { abroad } from './day.js';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { made } from './forge/own.js';
 import { reach } from './ragdoll.js';
 import { settings } from './settings.js';
 
@@ -12,7 +12,6 @@ export const RIDES = {
   bike: { name: 'City Cycle bike', price: 3, top: 5.5, hard: 9.5, pick: 3, turn: 2.0 },
   board: { name: 'skateboard', price: 1, top: 4.5, hard: 6.5, pick: 2.5, turn: 2.3 },
 };
-const KINDS = Object.keys(RIDES);
 const RIDERS = 16;                 // other people out on them at the busiest
 
 const hash = (n) => {
@@ -20,90 +19,20 @@ const hash = (n) => {
   t = Math.imul(t ^ (t >>> 16), 0x45d9f3b);
   return ((t ^ (t >>> 16)) >>> 0) / 4294967296;
 };
-const m4 = new THREE.Matrix4(), quat = new THREE.Quaternion(), v = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0);
 
-// ---- the things themselves: x to the side, y up, z forward ----
+// ---- the things themselves (forge/kinds/city.js) ----
 
-function paint(geometry, hex) {
-  const g = geometry.index ? geometry.toNonIndexed() : geometry;
-  g.deleteAttribute('uv');
-  const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  return g;
-}
-const box = (w, h, d, x, y, z, hex, tilt = 0) => paint(new THREE.BoxGeometry(w, h, d).rotateX(tilt).translate(x, y, z), hex);
-// a tube from one point to another
-function tube(a, b, r, hex) {
-  const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), way = to.clone().sub(from);
-  const g = new THREE.CylinderGeometry(r, r, way.length(), 8);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, way.normalize()));
-  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
-  return paint(g, hex);
-}
-function wheel(radius, thick, spokes) {
-  const list = [paint(new THREE.TorusGeometry(radius - thick, thick, 8, 24).rotateY(Math.PI / 2), 0x101114),
-    paint(new THREE.CylinderGeometry(0.025, 0.025, thick * 3, 8).rotateZ(Math.PI / 2), 0x9aa0a8)];
-  if (spokes) {
-    list.push(paint(new THREE.TorusGeometry(radius - thick * 2.2, 0.008, 4, 24).rotateY(Math.PI / 2), 0xb9c0c8));
-    for (let i = 0; i < 6; i++) list.push(paint(new THREE.BoxGeometry(0.006, (radius - thick * 2) * 2, 0.006).rotateX(i * Math.PI / 6), 0xb9c0c8));
-  } else list.push(paint(new THREE.CylinderGeometry(radius - thick * 1.6, radius - thick * 1.6, thick * 1.4, 16).rotateZ(Math.PI / 2), 0x3b4048));
-  return mergeGeometries(list);
-}
-
-// each is its frame, and where its wheels go
-function scooter() {
-  const green = 0x2fd1a6, dark = 0x1b1e23;
-  return {
-    frame: mergeGeometries([box(0.19, 0.05, 0.62, 0, 0.13, 0.02, dark), box(0.17, 0.012, 0.56, 0, 0.16, 0.02, 0x2a2e35), box(0.195, 0.035, 0.5, 0, 0.11, 0.02, green),
-      tube([0, 0.13, 0.33], [0, 0.24, 0.45], 0.033, dark), tube([0, 0.2, 0.46], [0, 1.08, 0.36], 0.026, green), tube([-0.25, 1.09, 0.36], [0.25, 1.09, 0.36], 0.018, dark),
-      tube([-0.27, 1.09, 0.36], [-0.17, 1.09, 0.36], 0.024, 0x0c0d0f), tube([0.17, 1.09, 0.36], [0.27, 1.09, 0.36], 0.024, 0x0c0d0f),
-      box(0.09, 0.07, 0.05, 0, 1.06, 0.4, 0xf4f6f8), box(0.1, 0.02, 0.19, 0, 0.245, -0.36, dark), box(0.07, 0.035, 0.015, 0, 0.21, -0.46, 0xd4342a),
-      tube([0.02, 0.12, -0.1], [0.13, 0.01, -0.13], 0.011, dark)]),
-    wheel: wheel(0.12, 0.035, false),
-    at: [[0, 0.12, 0.47], [0, 0.12, -0.38]],
-  };
-}
-function bike() {
-  const blue = 0x1565c8, dark = 0x1b1e23, steel = 0xb9c0c8;
-  const head = [0, 0.82, 0.4], seat = [0, 0.8, -0.2], crank = [0, 0.3, -0.04], back = [0, 0.33, -0.55], front = [0, 0.33, 0.57];
-  return {
-    frame: mergeGeometries([tube(crank, head, 0.03, blue), tube(crank, seat, 0.027, blue), tube([0, 0.66, -0.16], head, 0.022, blue), tube(crank, back, 0.018, blue),
-      tube(seat, back, 0.018, blue), tube(front, head, 0.024, steel), tube(head, [0, 1.02, 0.37], 0.02, steel), tube([-0.27, 1.02, 0.33], [0.27, 1.02, 0.33], 0.016, dark),
-      tube(seat, [0, 0.92, -0.23], 0.016, steel), box(0.13, 0.05, 0.27, 0, 0.93, -0.24, dark),
-      box(0.3, 0.2, 0.22, 0, 0.84, 0.62, dark), box(0.34, 0.015, 0.26, 0, 0.95, 0.62, steel),       // the basket
-      box(0.09, 0.03, 0.55, 0, 0.69, -0.55, blue), box(0.13, 0.11, 0.3, 0, 0.5, -0.56, blue),           // guard and skirt
-      paint(new THREE.TorusGeometry(0.11, 0.01, 4, 20).rotateY(Math.PI / 2).translate(0.05, 0.3, -0.04), dark), box(0.06, 0.05, 0.03, 0, 0.73, -0.82, 0xd4342a)]),
-    wheel: wheel(0.33, 0.028, true),
-    at: [[0, 0.33, 0.57], [0, 0.33, -0.55]],
-  };
-}
-function board() {
-  const deck = 0x8a5a2e, grip = 0x17181b, steel = 0xb9c0c8;
-  const list = [box(0.2, 0.014, 0.56, 0, 0.09, 0, deck), box(0.195, 0.004, 0.55, 0, 0.099, 0, grip),
-    box(0.2, 0.014, 0.14, 0, 0.108, 0.343, deck, -0.28), box(0.2, 0.014, 0.14, 0, 0.108, -0.343, deck, 0.28)];
-  for (const z of [-0.24, 0.24]) list.push(box(0.05, 0.035, 0.06, 0, 0.068, z, steel), tube([-0.1, 0.048, z], [0.1, 0.048, z], 0.008, steel));
-  const small = paint(new THREE.CylinderGeometry(0.028, 0.028, 0.035, 12).rotateZ(Math.PI / 2), 0xf1ead8);
-  return { frame: mergeGeometries(list), wheel: small, at: [[-0.1, 0.028, 0.24], [0.1, 0.028, 0.24], [-0.1, 0.028, -0.24], [0.1, 0.028, -0.24]] };
-}
+// what each is made from, and where its wheels go
+const PARTS = {
+  scooter: { kind: 'hirescooter', at: [[0, 0.125, 0.47], [0, 0.125, -0.4]] },
+  bike: { kind: 'hirebike', at: [[0, 0.343, 0.51], [0, 0.343, -0.51]] },
+  board: { kind: 'skateboard', at: [[-0.092, 0.028, 0.22], [0.092, 0.028, 0.22], [-0.092, 0.028, -0.22], [0.092, 0.028, -0.22]] },
+};
 
 export class Rides {
   constructor(game) {
     this.game = game;
-    this.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.35 });
-    this.shapes = { scooter: scooter(), bike: bike(), board: board() };
-    this.parked = {};
-    for (const kind of KINDS) {
-      const s = this.shapes[kind];
-      // left standing, the wheels need not turn: one piece
-      const whole = mergeGeometries([s.frame, ...s.at.map((p) => s.wheel.clone().translate(...p))]);
-      const mesh = new THREE.InstancedMesh(whole, this.material, 220);
-      mesh.frustumCulled = false;
-      mesh.castShadow = mesh.receiveShadow = true;
-      mesh.count = 0;
-      game.scene.add(mesh);
-      this.parked[kind] = mesh;
-    }
+    this.racks = new Map();        // a row of them -> what it looked like when last put out
     this.spots = [];               // where one stands waiting
     this.gone = new Set();         // taken from there
     this.left = [];                // set down by him
@@ -114,17 +43,10 @@ export class Rides {
   }
 
   #make(kind) {
-    const s = this.shapes[kind], group = new THREE.Group();
+    const { kind: name, at } = PARTS[kind], group = new THREE.Group(), seed = Math.floor(Math.random() * 3);
     group.rotation.order = 'YXZ';
-    const mesh = new THREE.Mesh(s.frame, this.material);
-    mesh.castShadow = true;
-    group.add(mesh);
-    group.userData.wheels = s.at.map((p) => {
-      const w = new THREE.Mesh(s.wheel, this.material);
-      w.position.set(...p);
-      group.add(w);
-      return w;
-    });
+    group.add(made(this.game, name, seed, 'frame', [14, 40]));
+    group.userData.wheels = at.map((p) => { const w = made(this.game, name, seed, 'wheel', [14, 40]); w.position.set(...p); group.add(w); return w; });
     this.game.scene.add(group);
     return group;
   }
@@ -149,13 +71,15 @@ export class Rides {
           const roll = hash(key);
           const kind = roll < 0.3 ? 'scooter' : roll < 0.43 ? 'bike' : roll < 0.51 ? 'board' : null;
           if (!kind) continue;
+          const kerb = this.game.kerbs.berth(edge, from, side);
+          if (kerb == null) continue;
           const many = kind === 'bike' ? 7 : kind === 'board' ? 3 : 2 + Math.floor(hash(key + 5) * 3);
           const gap = kind === 'board' ? 0.45 : 0.75;
           for (let k = 0; k < many; k++) {
             const id = `${key}:${k}`;
             if (this.gone.has(id)) continue;
-            const q = nav.point(edge, 1, from + k * gap, side * (edge.width / 2 + 0.95));
-            if (world.inBuilding(q.x, q.z, 0.3)) continue;
+            const q = nav.point(edge, 1, from + k * gap, side * (kerb + 0.95));
+            if (world.inBuilding(q.x, q.z, 0.3) || nav.inRoad(q.x, q.z)) continue;
             // across the kerb, noses to the road
             const yaw = Math.atan2(q.fx, q.fz) + side * Math.PI / 2;
             this.spots.push({ id, kind, x: q.x, z: q.z, y: world.floorAt(q.x, q.z), yaw });
@@ -166,17 +90,22 @@ export class Rides {
     this.#draw();
   }
 
+  // set out with everything else on the pavement; only a row that has changed is put out again
   #draw() {
-    const counts = Object.fromEntries(KINDS.map((k) => [k, 0]));
-    for (const s of [...this.spots, ...this.left]) {
-      const mesh = this.parked[s.kind];
-      if (counts[s.kind] >= 220) continue;
-      mesh.setMatrixAt(counts[s.kind]++, m4.compose(v.set(s.x, s.y, s.z), quat.setFromAxisAngle(UP, s.yaw), one));
+    const { dressing } = this.game; if (!dressing) return;
+    const rows = new Map(), put = (row, s) => { if (!rows.has(row)) rows.set(row, []); rows.get(row).push(s); };
+    for (const s of this.spots) put(s.id.split(':')[0], s);
+    this.left.forEach((s) => put(`left${Math.round(s.x * 10)},${Math.round(s.z * 10)}`, s));
+    for (const [row, list] of rows) {
+      const now = list.map((s) => s.id ?? 'x').join(); if (this.racks.get(row) === now) continue;
+      this.racks.set(row, now);
+      dressing.addItems(`hire:${row}`, list.map((s) => ({ kind: PARTS[s.kind].kind, x: s.x, y: s.y, z: s.z, yaw: s.yaw, few: 3 })));
     }
-    for (const kind of KINDS) {
-      this.parked[kind].count = counts[kind];
-      this.parked[kind].instanceMatrix.needsUpdate = true;
-    }
+    for (const row of this.racks.keys()) if (!rows.has(row)) { dressing.removeSquare(`hire:${row}`); this.racks.delete(row); }
+  }
+  // a car has been through them
+  lost(x, z) {
+    for (const list of [this.spots, this.left]) { const i = list.findIndex((s) => Math.hypot(s.x - x, s.z - z) < 1.2); if (i >= 0) { const [s] = list.splice(i, 1); if (s.id != null) { this.gone.add(s.id); this.racks.set(s.id.split(':')[0], this.spots.filter((o) => o.id.split(':')[0] === s.id.split(':')[0]).map((o) => o.id).join()); } return; } }
   }
 
   // ---- him ----
@@ -287,7 +216,7 @@ export class Rides {
     const g = on.group, kind = on.kind;
     g.position.set(x, y, z);
     g.rotation.set(0, yaw, on.roll);
-    for (const w of g.userData.wheels) w.rotation.x += on.speed * dt / (kind === 'bike' ? 0.33 : kind === 'scooter' ? 0.12 : 0.028);
+    for (const w of g.userData.wheels) w.rotation.x += on.speed * dt / PARTS[kind].at[0][1];
     const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;      // ahead, and to their right
     const spot = (ahead, right, up) => new THREE.Vector3(x + fx * ahead + rx * right, y + up, z + fz * ahead + rz * right);
     const fwd = new THREE.Vector3(fx, 0, fz), out = new THREE.Vector3(rx, -0.4, rz);
@@ -300,10 +229,10 @@ export class Rides {
       root.position.set(x - fx * 0.05, y + 0.12, z - fz * 0.05);
       person.tick(dt);
       root.updateMatrixWorld(true);
-      leg('R', spot(0.06, 0.05, 0.25));
-      leg('L', spot(-0.22, -0.05, 0.25));
-      arm('R', 1, spot(0.34, 0.22, 1.11));
-      arm('L', -1, spot(0.34, -0.22, 1.11));
+      leg('R', spot(0.06, 0.05, 0.27));
+      leg('L', spot(-0.2, -0.05, 0.27));
+      arm('R', 1, spot(0.31, 0.21, 1.1));
+      arm('L', -1, spot(0.31, -0.21, 1.1));
     } else if (kind === 'board') {
       root.position.set(x, y - 0.05, z);
       person.tick(dt);
@@ -317,15 +246,15 @@ export class Rides {
       root.updateMatrixWorld(true);
       // bent over the bars
       const axis = new THREE.Vector3(fz, 0, -fx);
-      for (const bone of ['Spine', 'Spine1', 'Spine2']) person.lean(bone, axis, 0.17);
-      person.lean('Head', axis, -0.3);
+      for (const bone of ['Spine', 'Spine1', 'Spine2']) person.lean(bone, axis, 0.08);
+      person.lean('Head', axis, -0.14);
       root.updateMatrixWorld(true);
       if (pushing || on.speed > 0.5 && on.phase !== undefined) on.phase += dt * (pushing ? on.speed * 1.3 : 0);
       const turn = on.phase;
-      leg('R', spot(-0.04 + Math.sin(turn) * 0.17, 0.11, 0.39 + Math.cos(turn) * 0.17));
-      leg('L', spot(-0.04 - Math.sin(turn) * 0.17, -0.11, 0.39 - Math.cos(turn) * 0.17));
-      arm('R', 1, spot(0.33, 0.23, 1.04));
-      arm('L', -1, spot(0.33, -0.23, 1.04));
+      leg('R', spot(-0.08 + Math.sin(turn) * 0.16, 0.12, 0.37 + Math.cos(turn) * 0.16));
+      leg('L', spot(-0.08 - Math.sin(turn) * 0.16, -0.12, 0.37 - Math.cos(turn) * 0.16));
+      arm('R', 1, spot(0.13, 0.28, 1.08));
+      arm('L', -1, spot(0.13, -0.28, 1.08));
     }
   }
 
@@ -341,7 +270,7 @@ export class Rides {
       const roll = Math.random();
       const kind = roll < 0.45 ? 'bike' : roll < 0.8 ? 'scooter' : 'board';
       // bikes and scooters keep inside the parked cars; boards take the pavement
-      const offset = kind === 'board' ? edge.width / 2 + 1.6 : edge.width / 2 - 3.1;
+      const offset = kind === 'board' ? g.kerbs.lateral(edge, dir, s, 1, -0.6) : edge.width / 2 - 3.1;
       const q = nav.point(edge, dir, s, offset);
       const d = Math.hypot(q.x - at.x, q.z - at.z);
       if (d < near || d > 90) continue;
@@ -396,10 +325,8 @@ export class Rides {
       if (d > 110) { this.#drop(r); continue; }
       // they stop for the lights like anyone on the road
       let speed = r.cruise;
-      if (r.kind !== 'board') {
-        const red = g.traffic.limit(r, Math.sin(r.yaw), Math.cos(r.yaw));
-        if (red != null) speed = Math.min(speed, red);
-      }
+      const red = g.traffic.limit(r, Math.sin(r.yaw), Math.cos(r.yaw));
+      if (red != null) speed = Math.min(speed, red);
       r.speed += Math.max(-6 * dt, Math.min(2.5 * dt, speed - r.speed));
       r.pace = r.speed;
       r.s += r.speed * dt;
@@ -408,7 +335,7 @@ export class Rides {
         Object.assign(r, { edge: next.edge, dir: next.dir, s: 0 });
         r.offset = r.kind === 'board' ? next.edge.width / 2 + 1.6 : next.edge.width / 2 - 3.1;
       }
-      const q = g.nav.point(r.edge, r.dir, r.s, r.offset);
+      const q = g.nav.point(r.edge, r.dir, r.s, r.kind === 'board' ? g.kerbs.lateral(r.edge, r.dir, r.s, 1, -0.6) : r.offset);
       const k = Math.min(1, dt * 4);
       r.x += (q.x - r.x) * k;
       r.z += (q.z - r.z) * k;

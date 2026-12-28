@@ -4,6 +4,7 @@
 // open ground, and brings its own two warehouses.
 // Its own metres: u across, v from the blind end toward the street.
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Layout, sack, skip } from './maps.js';
 import { finishes } from './interiors.js';
@@ -41,7 +42,7 @@ function paving() {
     for (let k = 0; k < 14; k++) { a += r() - 0.5; x += Math.cos(a) * 14; y += Math.sin(a) * 14; g.lineTo(x, y); }
     g.stroke();
   }
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
@@ -88,7 +89,7 @@ function tag(words, colour, seed) {
   g.fillStyle = colour;
   for (let i = 0; i < 9; i++) g.fillRect((r() - 0.5) * 420, 26 + r() * 14, 3, 10 + r() * 46);
   for (let i = 0; i < 900; i++) g.fillRect((r() - 0.5) * 500, (r() - 0.5) * 170, 1, 1);
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
   return map;
@@ -108,7 +109,7 @@ function brick() {
       g.fillRect(x + 1, row * 8 + 1, 22, 6);
     }
   }
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;

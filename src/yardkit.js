@@ -3,6 +3,7 @@
 // boxes (corrugated walls, four locking rods, corner castings) and of the dry
 // dock at Boston (lattice jib cranes on portals). Line names are invented.
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rng } from './util.js';
 
@@ -142,7 +143,7 @@ function grime() {
     g.ellipse(r() * 256, r() < 0.5 ? r() * 24 : 232 + r() * 24, 1 + r() * 6, 1 + r() * 4, 0, 0, 7);
     g.fill();
   }
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
@@ -186,7 +187,7 @@ function livery({ name, code }, seed) {
   g.fillText('22G1', 690, 72);
   g.font = '600 20px system-ui, sans-serif';
   ['MAX GROSS  30,480 KG', 'TARE  2,230 KG', 'PAYLOAD  28,250 KG', 'CU. CAP.  33.2 M³'].forEach((line, i) => g.fillText(line, 560, 150 + i * 24));
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
   return map;

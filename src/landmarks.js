@@ -50,26 +50,25 @@ export class Kit {
 
   // three corners given in plot measure, seen from the side `out` points to
   tri(a, b, c, colour, kind, out, fa = [0, a[1]], fb = [0, b[1]], fc = [0, c[1]]) {
-    let p = this.at(...a), q = this.at(...b), r = this.at(...c);
-    const e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], f = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
-    let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
-    const length = Math.hypot(...n);
+    // a bridge has fifty thousand of these: nothing is made here only to be thrown away
+    const p = this.at(a[0], a[1], a[2]);
+    let q = this.at(b[0], b[1], b[2]), r = this.at(c[0], c[1], c[2]);
+    const ex = q[0] - p[0], ey = q[1] - p[1], ez = q[2] - p[2], fx = r[0] - p[0], fy = r[1] - p[1], fz = r[2] - p[2];
+    let nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx;
+    const length = Math.sqrt(nx * nx + ny * ny + nz * nz);
     if (length < 1e-6) return;
-    n = n.map((k) => k / length);
-    const want = [out[0] * this.c + out[2] * this.s, out[1], out[0] * this.s - out[2] * this.c];
-    if (n[0] * want[0] + n[1] * want[1] + n[2] * want[2] < 0) {
-      [q, r] = [r, q];
-      [fb, fc] = [fc, fb];
-      n = n.map((k) => -k);
+    nx /= length; ny /= length; nz /= length;
+    if (nx * (out[0] * this.c + out[2] * this.s) + ny * out[1] + nz * (out[0] * this.s - out[2] * this.c) < 0) {
+      let swap = q; q = r; r = swap;
+      swap = fb; fb = fc; fc = swap;
+      nx = -nx; ny = -ny; nz = -nz;
     }
-    const t = tone(colour);
-    for (const [point, face] of [[p, fa], [q, fb], [r, fc]]) {
-      this.pos.push(...point);
-      this.nor.push(...n);
-      this.col.push(t.r, t.g, t.b);
-      this.face.push(face[0] * this.site.sx, face[1] * this.site.sy);     // windows stay their own size
-      this.kind.push(kind);
-    }
+    const t = tone(colour), { sx, sy } = this.site;
+    this.pos.push(p[0], p[1], p[2], q[0], q[1], q[2], r[0], r[1], r[2]);
+    this.nor.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    this.col.push(t.r, t.g, t.b, t.r, t.g, t.b, t.r, t.g, t.b);
+    this.face.push(fa[0] * sx, fa[1] * sy, fb[0] * sx, fb[1] * sy, fc[0] * sx, fc[1] * sy);     // windows stay their own size
+    this.kind.push(kind, kind, kind);
   }
 
   quad(a, b, c, d, colour, kind, out, fa, fb, fc, fd) {
@@ -139,12 +138,17 @@ export class Kit {
     }
   }
 
-  geometry() {
+  geometry() { const work = this.making(); let step; do step = work.next(); while (!step.done); return step.value; }
+
+  // the same with a pause between its parts, for big ones made as he goes
+  *making() {
     const g = new THREE.BufferGeometry();
     for (const [name, data, size] of [['position', this.pos, 3], ['normal', this.nor, 3], ['color', this.col, 3], ['face', this.face, 2], ['kind', this.kind, 1]]) {
       g.setAttribute(name, new THREE.Float32BufferAttribute(data, size));
+      yield;
     }
     g.computeBoundingSphere();
+    yield;
     g.computeBoundingBox();
     return g;
   }

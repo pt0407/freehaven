@@ -1,5 +1,6 @@
 // Wheels, the makers' badges and plates, and the soft shadow under a car.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 import { LOOK, Soup } from './shape.js';
 
 const TAU = Math.PI * 2;
@@ -267,7 +268,7 @@ export function decals(model, brand, livery = null) {
       ctx.fillRect(cx + i * cw / 16, cy + j * ch / 2, cw / 16, ch / 2);
     }
   }
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = once(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;
@@ -293,7 +294,7 @@ export function shadow(L, W, zF, zR, track) {
   for (const x of [-track / 2, track / 2]) {
     for (const z of [zF, zR]) soft((o) => ctx.ellipse(o + 64 + x * sx, 128 - z * sz, 0.2 * sx, 0.4 * sz, 0, 0, TAU), 9, 0.75);
   }
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = once(new THREE.CanvasTexture(canvas));
   const geometry = new THREE.PlaneGeometry(W + 0.9, L + 0.9).rotateX(-Math.PI / 2);
   return { texture, geometry };
 }

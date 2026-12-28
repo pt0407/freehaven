@@ -3,6 +3,7 @@
 import { pick } from './util.js';
 import { WIDE } from './scale.js';
 import { fast } from './paving.js';
+import { through } from './pace.js';
 
 const CELL = 100;              // metres a side, to find streets without looking at all of them
 const cellKey = (i, j) => i * 100000 + j;
@@ -13,6 +14,9 @@ function toStretch(x, z, a, b) {
   const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)));
   return { d: (a[0] + dx * t - x) ** 2 + (a[1] + dz * t - z) ** 2, t, dx, dz };
 }
+
+// an alley: for deliveries and dustbins, not for getting anywhere
+export const back = (edge) => edge.name === 'ALLEY' || edge.name === 'Alley';
 
 export class Nav {
   constructor(streets) {
@@ -75,10 +79,15 @@ export class Nav {
   }
 
   // the streets of one streamed square: [drivable, width, oneway, name, [x, z, x, z, ...]]
-  addChunk(tag, roads) {
+  addChunk(tag, roads) { through(this.adding(tag, roads)); }
+
+  // the same, giving way now and then: a square of the city has a thousand streets
+  *adding(tag, roads) {
     if (this.chunks.has(tag)) return;
     const added = [];
+    let n = 0;
     for (const [drive, width, oneway, name, flat, walk, , more] of roads) {
+      if (++n % 24 === 0) yield 'streets';
       const pts = [];
       for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
       if (tag !== 'shipyard' && this.#fencedIn(drive, pts)) continue;
@@ -142,9 +151,16 @@ export class Nav {
 
   // where a car keeps to: right of the middle on two-way streets
   laneOffset(edge) {
-    const half = edge.width / 2;
-    if (edge.oneway) return edge.width > 11 ? half * 0.22 : 0;
+    const { right, left } = this.sides(edge), half = Math.min(right, left);
+    if (edge.oneway) return (right - left) / 2 + (edge.width > 11 ? half * 0.22 : 0);
     return Math.max(1.6, (half - (edge.width > 9 ? 2.4 : 0)) * 0.5);
+  }
+
+  // how far the road goes either side of its middle line, by the kerbs where
+  // they have been looked at (kerbs.js)
+  sides(edge) {
+    const half = edge.width / 2, room = edge.room;
+    return room ? room : (edge.half ||= { right: half, left: half });
   }
 
   // how many abreast go each way, inside the parked cars
@@ -152,7 +168,7 @@ export class Nav {
     if (edge.quick) return 3;
     if (edge.pace) return 1;
     // inside the parked cars, one lane to every five metres or so
-    const room = edge.oneway ? edge.width - 4.8 : edge.width / 2 - 2.4;
+    const { right, left } = this.sides(edge), room = edge.oneway ? right + left - 4.8 : Math.min(right, left) - 2.4;
     return Math.max(1, Math.min(edge.oneway ? 6 : 3, Math.floor(room / 5.5)));
   }
 
@@ -161,16 +177,18 @@ export class Nav {
     if (n === 1) return this.laneOffset(edge);
     const i = lane % n;
     if (edge.quick) return (i - 1) * 3.7;
-    const room = edge.oneway ? edge.width - 4.8 : edge.width / 2 - 2.4;
+    const { right, left } = this.sides(edge), room = edge.oneway ? right + left - 4.8 : Math.min(right, left) - 2.4;
     const apart = Math.min(6, room / n);          // the whole roadway is used
-    return edge.oneway ? (i - (n - 1) / 2) * apart : 1.2 + apart / 2 + i * apart;
+    return edge.oneway ? (right - left) / 2 + (i - (n - 1) / 2) * apart : 1.2 + apart / 2 + i * apart;
   }
 
   // somewhere to go from the end of an edge
   // `straight` is how often whoever it is carries on the way they were going
   next(edge, dir, forCars = true, straight = 0) {
     const node = dir > 0 ? edge.b : edge.a;
-    const all = (this.at[node] || []).filter((c) => c.edge !== edge && (!forCars || (c.edge.drive && !(c.edge.oneway && c.dir < 0))));
+    let all = (this.at[node] || []).filter((c) => c.edge !== edge && (!forCars || (c.edge.drive && !(c.edge.oneway && c.dir < 0))));
+    // through traffic keeps to the streets
+    if (forCars && !back(edge) && all.some((c) => !back(c.edge))) all = all.filter((c) => !back(c.edge));
     if (all.length > 1 && Math.random() < straight) {
       const now = this.point(edge, dir, edge.len, 0);
       const on = (c) => { const q = this.point(c.edge, c.dir, Math.min(6, c.edge.len), 0); return q.fx * now.fx + q.fz * now.fz; };
@@ -281,11 +299,11 @@ export class Nav {
     if (!a || !b) return Object.assign([[to.x, to.z]], { lost: true });
     if (yaw != null) a = this.#underway(from, yaw, ok) || a;
     const forward = (e) => legal && e.oneway;          // only from its a end to its b end
-    const dear = (e, dir) => (dir < 0 && forward(e) ? 15 : 1);
+    const dear = (e, dir) => (dir < 0 && forward(e) ? 60 : 1);
     const done_ = (way) => Object.assign(way, { start: [a.x, a.z] });
     // on the same block, and ahead: straight along it, not out to a corner and back
     if (a.edge === b.edge && !(forward(a.edge) && b.s < a.s - 1)) {
-      return done_([...this.#between(a.edge, a.s, b.s), [b.x, b.z], [to.x, to.z]]);
+      return Object.assign(done_([...this.#between(a.edge, a.s, b.s), [b.x, b.z], [to.x, to.z]]), { steps: [{ edge: a.edge, dir: b.s < a.s ? -1 : 1 }], from: a, to: b });
     }
     const cost = new Map(), came = new Map(), done = new Set();
     const heap = [];              // [cost so far plus the straight line left, node]
@@ -314,7 +332,7 @@ export class Nav {
     // turning round costs: worth it only if it saves a fair distance
     const fx = Math.sin(yaw ?? 0), fz = Math.cos(yaw ?? 0);
     const turning = yaw == null ? 0 : fx * a.fx + fz * a.fz;
-    push(a.edge.a, a.s * dear(a.edge, -1) + (turning > 0.5 ? 90 : 0), null);
+    push(a.edge.a, a.s * dear(a.edge, -1) + (turning > 0.5 ? (forward(a.edge) ? 4000 : 90) : 0), null);
     push(a.edge.b, a.edge.len - a.s + (turning < -0.5 ? 90 : 0), null);
     const goals = [b.edge.a, b.edge.b];
     while (heap.length && done.size < 12000 && !goals.every((n) => done.has(n))) {
@@ -329,18 +347,19 @@ export class Nav {
     const way = [...this.#between(b.edge, end === b.edge.a ? 0 : b.edge.len, b.s), [b.x, b.z], [to.x, to.z]];
     way.lost = lost;
     let node = end;
-    const seen = new Set();
+    const seen = new Set(), steps = [{ edge: b.edge, dir: end === b.edge.a ? 1 : -1 }];
     while (node != null && !seen.has(node)) {
       seen.add(node);
       way.unshift(this.nodes[node]);
       const step = came.get(node);
       if (!step) break;
       const pts = step.dir > 0 ? step.edge.pts : [...step.edge.pts].reverse();
+      steps.unshift({ edge: step.edge, dir: step.dir });
       if (step.edge.loose) way.splice(0, 1, ...pts); else way.splice(0, 0, ...pts.slice(1, -1));
       node = step.node;
     }
     // the bends of the street he is on, up to its corner
-    if (node != null) way.unshift(...this.#between(a.edge, a.s, node === a.edge.a ? 0 : a.edge.len));
-    return done_(way);
+    if (node != null) { way.unshift(...this.#between(a.edge, a.s, node === a.edge.a ? 0 : a.edge.len)); steps.unshift({ edge: a.edge, dir: node === a.edge.a ? -1 : 1 }); }
+    return Object.assign(done_(way), { steps, from: a, to: b });
   }
 }

@@ -42,7 +42,7 @@ export const MODELS = {
     drive: { mass: 1.65, power: 12, top: 56, grip: 1.15, wheels: 'rwd', brake: 22 },
   },
   kanzler: {
-    tricks: ['sport', 'guard'],
+    tricks: ['sport', 'auto', 'guard'],
     brand: 'stahlberg', name: 'KANZLER', class: 'executive saloon', weight: 3,
     L: 4.95, W: 1.9, H: 1.46, wheelbase: 2.98, front: 0.9, wheel: 0.34, tyre: 0.25, ground: 0.14,
     deck: [[0, 0.6], [0.025, 0.74], [0.1, 0.82], [0.25, 0.9], [0.31, 0.94], [0.75, 1.02], [0.83, 1.07], [0.97, 1.05], [1, 0.9]],
@@ -62,6 +62,7 @@ export const MODELS = {
     drive: { mass: 2.5, power: 8, top: 40, grip: 0.9, wheels: 'awd', brake: 17 },
   },
   summit: {
+    tricks: ['auto'],
     brand: 'kaido', name: 'SUMMIT', class: 'compact SUV', weight: 4,
     L: 4.6, W: 1.86, H: 1.7, wheelbase: 2.69, front: 0.93, wheel: 0.36, tyre: 0.23, ground: 0.2,
     deck: [[0, 0.7], [0.3, 1.0], [1, 1.1]],
@@ -71,6 +72,7 @@ export const MODELS = {
     drive: { mass: 1.7, power: 8, top: 42, grip: 0.98, wheels: 'awd', brake: 19 },
   },
   peak: {
+    tricks: ['auto'],
     brand: 'kaido', name: 'PEAK', class: 'family SUV', weight: 3,
     L: 4.8, W: 1.93, H: 1.76, wheelbase: 2.79, front: 0.97, wheel: 0.37, tyre: 0.25, ground: 0.2,
     deck: [[0, 0.75], [0.3, 1.05], [1, 1.12]],
@@ -80,6 +82,7 @@ export const MODELS = {
     drive: { mass: 2.0, power: 8.5, top: 44, grip: 0.97, wheels: 'awd', brake: 19 },
   },
   sora: {
+    tricks: ['auto'],
     brand: 'kaido', name: 'SORA', class: 'hatchback', weight: 4,
     L: 4.1, W: 1.77, H: 1.47, wheelbase: 2.6, front: 0.85, wheel: 0.31, tyre: 0.21, ground: 0.14,
     deck: [[0, 0.55], [0.03, 0.68], [0.1, 0.77], [0.25, 0.89], [0.31, 0.94], [0.9, 1.03], [1, 0.9]],
@@ -89,6 +92,7 @@ export const MODELS = {
     drive: { mass: 1.2, power: 7.5, top: 40, grip: 1.0, wheels: 'fwd', brake: 19 },
   },
   meridian: {
+    tricks: ['auto'],
     brand: 'kaido', name: 'MERIDIAN', class: 'saloon', weight: 5,
     L: 4.7, W: 1.84, H: 1.45, wheelbase: 2.76, front: 0.93, wheel: 0.32, tyre: 0.22, ground: 0.14,
     deck: [[0, 0.56], [0.03, 0.7], [0.1, 0.78], [0.27, 0.9], [0.32, 0.94], [0.75, 1.01], [0.82, 1.06], [0.97, 1.04], [1, 0.89]],
@@ -98,6 +102,7 @@ export const MODELS = {
     drive: { mass: 1.5, power: 8, top: 42, grip: 1.0, wheels: 'fwd', brake: 19 },
   },
   atlas: {
+    tricks: ['auto'],
     brand: 'kaido', name: 'ATLAS', class: 'people carrier', weight: 2,
     L: 5.1, W: 1.99, H: 1.76, wheelbase: 3.06, front: 0.97, wheel: 0.33, tyre: 0.23, ground: 0.15,
     deck: [[0, 0.7], [0.03, 0.86], [0.12, 0.99], [0.2, 1.06], [0.5, 1.08], [1, 1.06]],
@@ -127,6 +132,7 @@ export const MODELS = {
     drive: { mass: 2.4, power: 8, top: 38, grip: 0.9, wheels: 'rwd', brake: 17 },
   },
   sentinel: {
+    tricks: ['auto'],
     brand: 'brannock', name: 'SENTINEL', class: 'full-size saloon', weight: 3,
     L: 5.2, W: 1.96, H: 1.49, wheelbase: 2.95, front: 1.0, wheel: 0.34, tyre: 0.24, ground: 0.15,
     deck: [[0, 0.66], [0.018, 0.78], [0.08, 0.84], [0.28, 0.92], [0.33, 0.95], [0.74, 1.0], [0.8, 1.04], [0.98, 1.03], [1, 0.9]],
@@ -251,7 +257,7 @@ export const MODELS = {
     drive: { mass: 2.5, power: 9, top: 48, grip: 0.98, wheels: 'awd', brake: 18 },
   },
   birk: {
-    tricks: ['guard'],
+    tricks: ['auto', 'guard'],
     brand: 'norrvik', name: 'BIRK', class: 'estate', weight: 3,
     L: 4.94, W: 1.89, H: 1.475, wheelbase: 2.94, front: 0.89, wheel: 0.35, tyre: 0.24, ground: 0.15,
     glass: { width: 0.7 }, plan: 'round', sweep: [0.22, 0.1],
@@ -298,7 +304,7 @@ export const MODELS = {
     drive: { mass: 2.1, power: 7, top: 41, grip: 0.88, wheels: 'awd', brake: 16 },
   },
   marshal: {
-    tricks: ['tow'],
+    tricks: ['tow', 'auto'],
     brand: 'brannock', name: 'MARSHAL', class: 'family SUV', weight: 3,
     L: 5.18, W: 2.03, H: 1.9, wheelbase: 2.95, front: 1, wheel: 0.395, tyre: 0.27, ground: 0.22,
     glass: { width: 0.78 }, plan: 'box', sweep: [0.12, 0.05],

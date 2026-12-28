@@ -3,6 +3,7 @@ import { CITY } from './state.js';
 // What a driver does at the lights about them, and what it costs to
 // treat East 7th Street like a racetrack.
 import { clamp } from './util.js';
+import { safe } from './drivers.js';
 
 const LIMIT = 25;                      // mph, as posted all over New York
 
@@ -26,7 +27,7 @@ export class Traffic {
     if (left > line + 36 || left < line - 3) return null;
     const light = signals.state(signals.axisOf(j, fx, fz));
     if (light === 'green' || (light === 'amber' && left - line < car.pace * 0.8)) return null;
-    return Math.max(0, (left - line) * 0.8);
+    return left - line < 0.15 ? 0 : safe(left - line, 0, 2.8, 0.5);
   }
 
   update(dt) {
@@ -39,9 +40,11 @@ export class Traffic {
     this.ticket -= dt;
     const inTown = car && Math.abs(car.pos.x) < CITY.x && Math.abs(car.pos.z) < CITY.z;
     const mph = inTown ? car.speed * 2.237 : 0;
-    // past fifty there is no talking about it: someone calls
-    this.over = mph > 50 && settings.values.cameras ? this.over + dt : 0;
-    if (this.over > 1.5 && !g.police.level && !g.story.inPrologue && !g.story.run) {
+    // fast is a ticket. It is only a matter for the police when it goes on and on
+    // with people about, or there is an officer looking
+    const crowd = mph > 60 && g.crowd.peds.some((q) => q.alive && Math.hypot(q.pos.x - car.pos.x, q.pos.z - car.pos.z) < (q.cop ? 45 : 18));
+    this.over = crowd && settings.values.cameras ? this.over + dt : this.over < 0 ? Math.min(0, this.over + dt) : Math.max(0, this.over - dt * 0.7);
+    if (this.over > 3 && !g.police.level && !g.story.inPrologue && !g.story.run) {
       this.over = -12;
       g.police.alarm('reckless', { delay: 4, words: `${Math.round(mph)} mph in town: someone is calling it in`, seen: { face: null, outfit: null, car: g.police.describe(99).car, weapon: false, cctv: false } });
     }

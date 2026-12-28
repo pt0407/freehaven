@@ -5,6 +5,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { surface, measured, span } from './surfaces.js';
 
+const NOTHING = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+NOTHING.needsUpdate = true;
+
 // floor, the colour it is brought to, wall, tiles up the wall to this height, fittings, windows
 const LOOKS = {
   home: { floor: ['herringbone_parquet', 'wood_floor', 'laminate_floor_02'], fit: 'dome', far: true },
@@ -169,7 +172,7 @@ export function shell(plan, type, tall, paint, floorMap) {
     spread(gap, 0.4, (x, z) => {
       const ring = new THREE.RingGeometry(0.062, 0.085, 22).rotateX(Math.PI / 2);
       plan.add(ring, 0xf4f4f2, x, tall - 0.004, z, 0, 'shine');
-      glow(new THREE.CircleGeometry(0.062, 20).rotateX(Math.PI / 2), type === 'show' ? 0xffc88a : 0xfff0d8, x, tall - 0.006, z, (type === 'show' ? 20 : 19) * (gap / 1.75) ** 2);
+      glow(new THREE.CircleGeometry(0.062, 20).rotateX(Math.PI / 2), type === 'show' ? 0xffc88a : 0xfff0d8, x, tall - 0.006, z, (type === 'show' ? 60 : 19) * (gap / 1.75) ** 2);
     });
   }
 
@@ -249,7 +252,7 @@ export function shell(plan, type, tall, paint, floorMap) {
   // the street, or what can be seen of it from upstairs
   let view = null;
   if (windows.length) {
-    view = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), mine(new THREE.MeshBasicMaterial({ color: 0x000000 })));
+    view = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), mine(new THREE.MeshBasicMaterial({ color: 0x000000, map: NOTHING })));      // (with a picture from the start, or its shader would be another)
     view.position.set(cx, 1.6, look.far ? cz + d + 5 : cz - 5);
     if (look.far) view.rotation.y = Math.PI;
     own.push(view.geometry);

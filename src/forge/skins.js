@@ -3,11 +3,12 @@
 // Never `flat` here: on Metal the driver then rewrites the index list for every
 // model drawn, a third of a millisecond each.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 import { REACH, SKIN, SPRAY } from './form.js';
 import { WIND } from '../giga/trees.js';
 
 export function skins({ solid, sprays }) {
-  const array = (data, side, layers, srgb) => { const t = new THREE.DataArrayTexture(data, side, side, layers); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
+  const array = (data, side, layers, srgb) => { const t = new THREE.DataArrayTexture(data, side, side, layers); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return once(t); };
   return { paint: array(solid.paint, solid.side, solid.layers), relief: array(solid.relief, solid.side, solid.layers), tile: solid.tile, leaves: array(sprays.data, sprays.side, sprays.layers) };
 }
 

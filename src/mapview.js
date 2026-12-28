@@ -22,7 +22,10 @@ export class MapView {
     this.cells = cells;            // parks and blocks, by square
     this.sheets = new Map();
     this.names = new Map();
-    this.shown = [];               // the sheets in the picture
+    this.changes = 0;              // counts whatever alters the streets
+    this.sorted = [];
+    this.wide = new Map();         // how wide each name is, in one size of letter
+    this.ground = null;            // the small map's own sheet: { canvas, x, z, half, scale, key, place }
   }
 
   // a survey square as two flat colours
@@ -115,13 +118,47 @@ export class MapView {
         else { street.list.push(...list); if (text !== text.toUpperCase()) street.text = text; }
       }
     }
+    this.sorted = [...this.names.values()].sort((a, b) => b.list.length - a.list.length);
+    this.changes++;
+  }
+
+  // The small map. Its ground is drawn once, half as wide again as what shows,
+  // and slid and turned under him (a third off each redraw where many streets are
+  // known); the next sheet is inked a little at a time before he comes to the
+  // edge of this one.
+  small(g, centre, reach, scale) {
+    this.#streets();
+    const { state, spans, ops } = this.game, place = `${state.fx},${state.fz}`;
+    const key = [this.changes, state.tiles.size, spans?.all.length || 0, !!ops.yard, !!this.game.elevated?.lines].join();
+    const now = this.ground, off = now ? Math.max(Math.abs(centre.x - now.x), Math.abs(centre.z - now.z)) : 0;
+    const fits = now && now.place === place && off + reach <= now.half;
+    if (!pace.busy('ground') && (!fits || now.key !== key || off + reach > now.half * 0.86 || scale < now.scale * 0.72 || scale > now.scale * 1.3)) {
+      pace.queue('ground', this.#lay({ x: centre.x, z: centre.z, half: reach * 1.55, scale, key, place }));
+    }
+    if (!fits) { this.draw(g, centre, reach, scale); return; }
+    g.drawImage(now.canvas, now.x - now.half, now.z - now.half, now.half * 2, now.half * 2);
+  }
+
+  *#lay(sheet) {
+    // two of them, turn and turn about: one shows while the other is inked
+    const canvas = (this.other = this.other || document.createElement('canvas')), side = Math.ceil(sheet.half * 2 * sheet.scale * 1.15);
+    canvas.width = canvas.height = side;
+    const g = canvas.getContext('2d'), k = side / (sheet.half * 2);
+    g.setTransform(k, 0, 0, k, side / 2 - sheet.x * k, side / 2 - sheet.z * k);
+    yield* this.#steps(g, sheet, sheet.half * Math.SQRT2, k, null);
+    this.other = this.ground?.canvas || null;
+    this.ground = { ...sheet, canvas };
   }
 
   // drawn in the world's metres; `scale` is pixels to a metre
   draw(g, centre, reach, scale, chart = null) {
     this.#streets();
+    for (const _ of this.#steps(g, centre, reach, scale, chart));
+  }
+
+  *#steps(g, centre, reach, scale, chart) {
     const home = this.game.frames?.home ?? true;
-    this.shown = [...this.sheets.values()].filter((s) => s.x1 > centre.x - reach && s.x0 < centre.x + reach && s.z1 > centre.z - reach && s.z0 < centre.z + reach);
+    const shown = [...this.sheets.values()].filter((s) => s.x1 > centre.x - reach && s.x0 < centre.x + reach && s.z1 > centre.z - reach && s.z0 < centre.z + reach);
     g.fillStyle = css(DRY);
     g.fillRect(centre.x - reach, centre.z - reach, reach * 2, reach * 2);
     if (chart) { chart.under(g, 0.62); chart.lines(g, centre, reach, scale); chart.streets(g, centre, reach, scale); }
@@ -129,9 +166,11 @@ export class MapView {
     for (const t of [...this.game.state.tiles.values()].sort((a, b) => b.size - a.size)) {
       // the big map has its own pictures, finer than a far square and wider than a near one
       if (chart && (t.level || chart.drawn(t.x0 + t.size / 2, t.z0 + t.size / 2))) continue;
-      if (t.water) g.drawImage(this.#shore(t), t.x0, t.z0, t.size, t.size);
+      if (!t.water || t.x0 > centre.x + reach || t.x0 + t.size < centre.x - reach || t.z0 > centre.z + reach || t.z0 + t.size < centre.z - reach) continue;
+      if (!t.plan) yield;
+      g.drawImage(this.#shore(t), t.x0, t.z0, t.size, t.size);
     }
-    if (!home) { this.#ways(g, scale, centre, reach); return; }
+    if (!home) { yield* this.#ways(g, scale, centre, reach, shown); return; }
     // the hand-made city is all dry land
     g.fillStyle = css(DRY);
     g.fillRect(-CITY.x, -CITY.z, CITY.x * 2, CITY.z * 2);
@@ -139,36 +178,42 @@ export class MapView {
     g.fillStyle = '#2f5c3c';
     for (const c of near) g.fill(c.parks);
     g.fillStyle = '#484f5c';
-    for (const c of near) g.fill(c.blocks);
-    g.lineCap = g.lineJoin = 'round';
-    const thin = 1 / scale;
-    this.#paths(g, scale);                 // under the streets, so they never cross them out
-    this.#ways(g, scale, centre, reach);
+    for (const [i, c] of near.entries()) { if (i % 3 === 2) yield; g.fill(c.blocks); }
+    yield;
+    this.#paths(g, scale, shown);          // under the streets, so they never cross them out
+    yield;
+    yield* this.#ways(g, scale, centre, reach, shown);
     this.#spans(g, scale);
     this.#railway(g, centre, reach, scale);
     this.#alleys(g, scale);
     this.#yard(g, scale);
   }
 
-  #ways(g, scale, centre, reach) {
+  *#ways(g, scale, centre, reach, shown) {
     g.lineCap = g.lineJoin = 'round';
     const thin = 1 / scale;
     // a dark edge under every street first, so junctions join cleanly
-    for (const { ways } of this.shown) for (const [width, path] of ways) {
-      if (!width) continue;
-      g.strokeStyle = '#0f1115';
-      g.lineWidth = Math.max(width * 0.72, 2.5 * thin) + 3 * thin;
-      g.stroke(path);
-    }
-    for (const wide of [false, true]) {
-      for (const { ways } of this.shown) for (const [width, path] of ways) {
-        if (!width || (width >= WIDE_ROAD) !== wide) continue;
-        g.strokeStyle = wide ? '#c3c8d1' : '#8b93a1';
-        g.lineWidth = Math.max(width * 0.72, 2.5 * thin);
+    for (const { ways } of shown) {
+      for (const [width, path] of ways) {
+        if (!width) continue;
+        g.strokeStyle = '#0f1115';
+        g.lineWidth = Math.max(width * 0.72, 2.5 * thin) + 3 * thin;
         g.stroke(path);
       }
+      yield;
     }
-    this.#arrows(g, centre, reach, scale);
+    for (const wide of [false, true]) {
+      for (const { ways } of shown) {
+        for (const [width, path] of ways) {
+          if (!width || (width >= WIDE_ROAD) !== wide) continue;
+          g.strokeStyle = wide ? '#c3c8d1' : '#8b93a1';
+          g.lineWidth = Math.max(width * 0.72, 2.5 * thin);
+          g.stroke(path);
+        }
+        yield;
+      }
+    }
+    this.#arrows(g, centre, reach, scale, shown);
   }
 
   // the elevated lines in their colours, a white ring at every stop
@@ -198,10 +243,10 @@ export class MapView {
   }
 
   // chevrons the way the traffic goes; too small to read when far out
-  #arrows(g, centre, reach, scale) {
+  #arrows(g, centre, reach, scale, shown) {
     if (scale < 0.35) return;
     g.beginPath();
-    for (const { arrows } of this.shown) for (const [x, z, fx, fz, width] of arrows) {
+    for (const { arrows } of shown) for (const [x, z, fx, fz, width] of arrows) {
       if (Math.abs(x - centre.x) > reach || Math.abs(z - centre.z) > reach) continue;
       const s = Math.min(width * 0.26, 6.5 / scale);
       g.moveTo(x - fx * s * 0.6 - fz * s, z - fz * s * 0.6 + fx * s);
@@ -220,9 +265,9 @@ export class MapView {
   }
 
   // footpaths and courts: dashed, being only a way through
-  #paths(g, scale) {
+  #paths(g, scale, shown) {
     const thin = 1 / scale;
-    for (const { ways } of this.shown) {
+    for (const { ways } of shown) {
       const foot = ways.get(0);
       if (!foot) continue;
       g.lineCap = 'butt';
@@ -313,9 +358,10 @@ export class MapView {
     g.fillStyle = '#f0f2f6';
     const [x0, y0, x1, y1] = box;
     const put = [];
-    const names = [...this.names.values()].sort((a, b) => b.list.length - a.list.length);
-    for (const { text, list } of names) {
-      const half = g.measureText(text).width / 2;
+    for (const { text, list } of this.sorted) {
+      let half = this.wide.get(text);          // for letters a pixel high
+      if (half == null) this.wide.set(text, (half = g.measureText(text).width / 2 / font));
+      half *= font;
       const seen = [];
       for (const [mx, mz, angle, long] of list) {
         if (long * scale < 24) continue;

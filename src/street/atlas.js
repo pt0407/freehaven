@@ -1,6 +1,7 @@
 // Every painted thing on the street on one canvas: iron covers, signs, road
 // words, litter, patches. One texture, so a block's details are a few draws.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 import { rng } from '../util.js';
 
 export const SIZE = 1024;
@@ -250,7 +251,7 @@ function paintSheet() {
     text('FREE', w / 2, 100, 22, '#111');
   });
 
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = once(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;

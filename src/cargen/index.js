@@ -21,7 +21,8 @@ const FINISH = {
 };
 
 // how built-up it is where the player stands: what the cars mirror along the horizon
-export const AROUND = { town: { value: 0.6 } };
+// (none of it where they have a picture of the street itself: mirrors.js)
+export const AROUND = { town: { value: 0.6 }, real: false };
 
 // What a car mirrors is not only sky: below the horizon it is the road, and in a
 // town a broken line of buildings that slides along the panels as it drives.

@@ -4,95 +4,11 @@
 // round the player in its own hours and goes when they are over.
 import { sackGeometry } from './street/kit.js';
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MODELS } from './cargen/index.js';
-import { Kit } from './yardkit.js';
+import { made } from './forge/own.js';
+import { DOGS, hip, legs } from './forge/dogs.js';
 import { isOpen } from './day.js';
 import { pick } from './util.js';
-
-const PAINTED = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 });
-let paint = null;
-const solid = (geometry) => {
-  const mesh = new THREE.Mesh(geometry, (paint ||= PAINTED()));
-  mesh.castShadow = mesh.receiveShadow = true;
-  return mesh;
-};
-
-// ---- what they are made of ----
-
-const wheel = (kit, x, z, r = 0.48) => {
-  kit.bar(r, 0x0c0c0e, [x - 0.17, r, z], [x + 0.17, r, z], 14);
-  kit.bar(r * 0.45, 0x8d9096, [x - 0.18, r, z], [x + 0.18, r, z], 8);
-};
-
-// the white rubbish truck: a cab, a ribbed body and the hopper at the back
-function rubbishTruck() {
-  const k = new Kit();
-  k.box(2.4, 0.35, 7.4, 0x1c1d20, 0, 0.75, -0.2);
-  k.box(2.45, 1.9, 1.7, 0xe9ebe8, 0, 1.9, 2.75);                  // cab
-  k.box(2.3, 0.8, 0.08, 0x1a2430, 0, 2.3, 3.62);
-  k.box(2.47, 0.7, 0.9, 0x1a2430, 0, 2.3, 2.85);
-  k.box(2.5, 0.18, 0.3, 0x2b2d31, 0, 0.95, 3.65);
-  for (const x of [-0.85, 0.85]) { k.box(0.34, 0.2, 0.06, 0xfff1c0, x, 1.25, 3.62); k.box(0.22, 0.14, 0.3, 0xf0a020, x, 2.93, 2.9); }
-  k.box(2.5, 2.3, 3.9, 0xdfe2de, 0, 2.15, -0.35);                 // body
-  for (let z = -1.9; z <= 1.3; z += 0.8) k.box(2.58, 2.2, 0.1, 0xc4c8c4, 0, 2.15, z);
-  k.box(2.52, 0.5, 3.92, 0x2e6b46, 0, 1.35, -0.35);
-  k.box(2.5, 2.0, 1.3, 0xc9ccc8, 0, 2.05, -2.95);                 // hopper
-  k.box(2.2, 0.9, 0.2, 0x14151a, 0, 1.45, -3.6);
-  k.box(2.4, 0.16, 0.5, 0x3a3d42, 0, 0.9, -3.7);
-  for (const x of [-1.05, 1.05]) { wheel(k, x, 2.55); wheel(k, x, -1.4); wheel(k, x, -2.55); }
-  return k.done();
-}
-
-function sweeper() {
-  const k = new Kit();
-  k.box(1.9, 1.2, 3.2, 0xe9ebe8, 0, 1.35, -0.3);
-  k.box(1.8, 1.0, 1.2, 0xe9ebe8, 0, 1.75, 1.75);
-  k.box(1.82, 0.6, 0.9, 0x1a2430, 0, 1.95, 1.85);
-  k.box(1.92, 0.3, 3.22, 0x2e6b46, 0, 1.05, -0.3);
-  k.box(0.3, 0.16, 0.3, 0xf0a020, 0, 2.35, 1.5);
-  for (const x of [-0.95, 0.95]) {
-    k.bar(0.55, 0x4a4f36, [x, 0.02, 1.0], [x, 0.16, 1.0], 16);
-    wheel(k, x * 0.82, 1.9, 0.4);
-    wheel(k, x * 0.82, -1.3, 0.4);
-  }
-  return k.done();
-}
-
-function cart(umbrella) {
-  const k = new Kit();
-  k.box(1.9, 0.75, 0.9, 0xb8bcc2, 0, 0.95, 0);
-  k.box(1.94, 0.06, 0.94, 0xe3e5e8, 0, 1.36, 0);
-  k.box(1.86, 0.34, 0.02, umbrella, 0, 1.0, 0.46);
-  for (const x of [-0.8, 0.8]) wheel(k, x, 0, 0.3);
-  k.box(0.5, 0.28, 0.5, 0x8d9096, -0.45, 1.53, 0);                // griddle and pots
-  for (const x of [0.15, 0.42, 0.69]) k.bar(0.1, 0xd9dbde, [x, 1.39, 0], [x, 1.62, 0], 10);
-  for (let i = 0; i < 8; i++) k.box(0.07, 0.16, 0.07, pick([0xc8452f, 0xe3a233, 0x4f9a53]), 0.1 + i * 0.09, 1.47, 0.32);
-  k.bar(0.03, 0x55585c, [0.2, 1.36, -0.1], [0.2, 2.45, -0.1], 6);
-  const top = new THREE.ConeGeometry(1.35, 0.45, 8);
-  k.add(top.translate(0.2, 2.62, -0.1), umbrella);
-  k.add(new THREE.CylinderGeometry(1.35, 1.35, 0.14, 8, 1, true).translate(0.2, 2.33, -0.1), 0xf2f0e8);
-  return k.done();
-}
-
-function dog(coat) {
-  const k = new Kit();
-  k.box(0.2, 0.2, 0.5, coat, 0, 0.36, 0);
-  k.box(0.17, 0.17, 0.2, coat, 0, 0.53, 0.3);
-  k.box(0.09, 0.08, 0.12, coat, 0, 0.5, 0.45);
-  k.box(0.03, 0.03, 0.03, 0x0b0b0b, 0, 0.52, 0.52);
-  for (const x of [-0.07, 0.07]) {
-    k.box(0.04, 0.09, 0.04, coat, x, 0.66, 0.27);
-    for (const z of [-0.18, 0.18]) k.box(0.055, 0.28, 0.055, coat, x, 0.14, z);
-  }
-  k.bar(0.022, coat, [0, 0.43, -0.25], [0, 0.6, -0.4], 5);
-  return k.done();
-}
-
-function bags() {
-  return mergeGeometries([[0, 0, 0, 0.31], [0.5, 0, 0.08, 0.27], [0.18, 0, 0.46, 0.25], [0.22, 0.36, 0.14, 0.23]].map(([x, y, z, r], i) =>
-    sackGeometry(r, i * 0.1).rotateY(i * 1.9).translate(x, y, z)));
-}
 
 const BOX = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.36), new THREE.MeshStandardMaterial({ color: 0xa8804f, roughness: 0.9 })); m.castShadow = true; return m; };
 
@@ -173,7 +89,7 @@ class Round {
     // the van underneath does the colliding; what is seen is the truck
     car.rig.near.scale.setScalar(0);
     car.rig.far.scale.setScalar(0);
-    this.body = solid(shape);
+    this.body = shape;
     car.mesh.add(this.body);
     Object.assign(car, { type: 'script', keep: true });
     this.car = car;
@@ -211,14 +127,13 @@ class Round {
 
   remove() {
     this.body.removeFromParent();
-    this.body.geometry.dispose();
     if (!this.taken) this.game.fleet.remove(this.car);
     else { this.car.rig.near.scale.setScalar(1); this.car.rig.far.scale.setScalar(1); this.car.keep = false; }
   }
 }
 
 class Sweeper extends Round {
-  constructor(game, at) { super(game, at, sweeper(), 2.2); }
+  constructor(game, at, body = made(game, 'sweeper', Math.floor(Math.random() * 3), '', [26, 70]), half = 2.6) { super(game, at, body, half); }
   update(dt) { this.drive(dt, this.halt() ? 0 : 3.6); }
   // he waits for whoever is in front of him
   halt() {
@@ -231,10 +146,7 @@ class Sweeper extends Round {
 // the rubbish truck and its two, who walk ahead to the bags and sling them in
 class Rubbish extends Sweeper {
   constructor(game, at, heap) {
-    super(game, at);
-    this.body.geometry.dispose();
-    this.body.geometry = rubbishTruck();
-    this.halfL = 3.8;
+    super(game, at, made(game, 'binlorry', Math.floor(Math.random() * 3), '', [30, 80]), 4.1);
     this.heap = heap;
     this.crew = [];
     for (const side of [-1, 1]) {
@@ -263,7 +175,6 @@ class Rubbish extends Sweeper {
       ped.busy = 0.9;
       if (!ped.sack) {
         ped.sack = new THREE.Mesh(this.heap.shape, this.heap.black);
-        ped.sack.scale.setScalar(0.7);
         ped.sack.position.set(0.28, 0.45, 0.05);
         ped.person.root.add(ped.sack);
       }
@@ -296,7 +207,7 @@ class Delivery {
     const { nav, fleet, garage, world, density } = game;
     this.game = game;
     const { edge, dir, s } = at;
-    const park = nav.point(edge, dir, s, edge.width / 2 - 1.15);
+    const park = nav.point(edge, dir, s, at.kerb - 1.15);
     this.yaw = Math.atan2(park.fx, park.fz);
     density.vacate(park.x, park.z, 6);
     const colours = MODELS.hauler.colours;
@@ -305,7 +216,7 @@ class Delivery {
     this.car.keep = true;
     this.pos = this.car.pos;
     this.from = { x: park.x - park.fx * 3.6 - park.fz * 1.25, z: park.z - park.fz * 3.6 + park.fx * 1.25 };
-    const to = nav.point(edge, dir, s + 3, edge.width / 2 + 3.6);
+    const to = nav.point(edge, dir, s + 3, at.kerb + 3.6);
     this.to = { x: to.x, z: to.z };
     this.ped = hire(game, 'delivery_male_01', this.from.x, this.from.z);
     this.box = BOX();
@@ -364,19 +275,16 @@ class Delivery {
 // a cart on the pavement, the one who runs it, and the line
 class Cart {
   constructor(game, at, menu) {
-    const { nav, world, scene, density } = game;
+    const { nav, world, density } = game;
     Object.assign(this, { game, menu });
     const { edge, dir, s } = at;
-    const w = edge.width / 2;
-    const p = nav.point(edge, dir, s, w + 1.35);
+    const p = nav.point(edge, dir, s, at.kerb + 1.35);
     this.pos = new THREE.Vector3(p.x, world.floorAt(p.x, p.z), p.z);
     // its counter faces the pavement side
     const nx = -p.fz, nz = p.fx;
     this.front = { x: p.x + nx * 1.1, z: p.z + nz * 1.1 };
-    this.mesh = solid(cart(menu.colour));
-    this.mesh.position.copy(this.pos);
-    this.mesh.rotation.y = Math.atan2(nx, nz);
-    scene.add(this.mesh);
+    this.key = `cart:${Math.round(p.x)},${Math.round(p.z)}`;
+    game.dressing?.addItems(this.key, [{ kind: 'foodcart', x: p.x, y: this.pos.y, z: p.z, yaw: Math.atan2(nx, nz), few: 4, words: menu.sign }]);
     density.vacate(p.x, p.z, 3);
     this.vendor = hire(game, 'delivery_male_01', p.x - nx * 0.85, p.z - nz * 0.85);
     this.vendor.post = { x: p.x - nx * 0.85, z: p.z - nz * 0.85, yaw: Math.atan2(nx, nz), clips: ['work_table', 'waiting', 'listen', 'work_table'] };
@@ -391,21 +299,26 @@ class Cart {
   remove() {
     this.line.remove();
     dismiss(this.game, this.vendor);
-    this.mesh.removeFromParent();
-    this.mesh.geometry.dispose();
+    this.game.dressing?.removeSquare(this.key);
   }
 }
 
 // someone out with their dog
 class Walk {
   constructor(game, at) {
-    const { nav, scene } = game;
+    const { kerbs, scene } = game;
     this.game = game;
-    const p = nav.point(at.edge, at.dir, at.s, at.side * at.edge.walk);
+    const p = kerbs.walk(at.edge, at.dir, at.s, at.side, 0.5);
     this.ped = hire(game, null, p.x, p.z);
     Object.assign(this.ped, { edge: at.edge, dir: at.dir, s: at.s, side: at.side, speed: 1.05 });
-    this.dog = solid(dog(pick([0xb98a4e, 0x2b2622, 0xe8e2d4, 0x7a4a2c, 0x8d8a86])));
-    this.dog.scale.setScalar(0.85 + Math.random() * 0.45);
+    // a body with four legs hung on it
+    const sort = Math.floor(Math.random() * DOGS.length), breed = DOGS[sort], seed = Math.floor(Math.random() * 6), near = [9, 26];
+    this.dog = new THREE.Group();
+    this.dog.scale.setScalar(0.92 + Math.random() * 0.16);
+    this.trunk = made(game, 'dog', seed, `${sort} body`, near);
+    this.dog.add(this.trunk);
+    this.legs = legs(breed).map(([x, z, fore]) => { const leg = made(game, 'dog', seed, `${sort} ${fore ? 'fore' : 'hind'}`, near); leg.position.set(x, hip(breed), z); this.dog.add(leg); return leg; });
+    this.reach = 7 / breed.leg / breed.size ** 0.5;
     this.dog.position.set(p.x + 0.7, this.ped.pos.y, p.z);
     scene.add(this.dog);
     this.pos = this.ped.pos;
@@ -422,15 +335,18 @@ class Walk {
       const step = Math.min(far, (untouched(ped) ? 1.9 : 3.5) * dt);
       d.x += dx / far * step;
       d.z += dz / far * step;
-      this.hop += dt * 11;
+      this.hop += dt * this.reach * Math.min(2, step / dt);
       this.dog.rotation.y = Math.atan2(dx, dz);
     }
-    d.y = this.game.world.floorAt(d.x, d.z) + (far > 0.08 ? Math.abs(Math.sin(this.hop)) * 0.05 : 0);
+    d.y = this.game.world.floorAt(d.x, d.z);
+    // it trots: a fore leg goes with the hind one across from it
+    const swing = (this.swing = (this.swing || 0) + ((far > 0.08 ? 0.5 : 0) - (this.swing || 0)) * Math.min(1, dt * 8));
+    this.legs.forEach((leg, i) => { leg.rotation.x = Math.sin(this.hop + (i === 0 || i === 3 ? 0 : Math.PI)) * swing; });
+    this.trunk.position.y = Math.abs(Math.sin(this.hop)) * 0.012 * swing * 2;
   }
 
   remove() {
     this.dog.removeFromParent();
-    this.dog.geometry.dispose();
     if (this.game.crowd.peds.includes(this.ped)) dismiss(this.game, this.ped, !untouched(this.ped));
   }
 }
@@ -441,13 +357,9 @@ const HEAPS = 90;
 class Heaps {
   constructor(game) {
     this.game = game;
-    this.shape = bags();
+    this.shape = sackGeometry(0.26, 0.1);
     this.black = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.35 });
-    this.mesh = new THREE.InstancedMesh(this.shape, this.black, HEAPS);
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
-    this.mesh.count = 0;
-    game.scene.add(this.mesh);
+    this.out = new Map();        // heap -> what it is stood by
     this.list = [];
     this.taken = new Set();
     this.claims = new Map();     // heap -> which of the two is after it
@@ -469,10 +381,12 @@ class Heaps {
           const n = Math.abs(Math.round(edge.pts[0][0] * 13 + edge.pts[0][1] * 7)) + k * 31;
           if (n % 7 > 3) continue;
           const side = n % 2 ? 1 : -1;
-          const q = nav.point(edge, 1, s, side * (edge.width / 2 + 0.55));
+          const kerb = this.game.kerbs.berth(edge, s, side);
+          if (kerb == null) continue;
+          const q = nav.point(edge, 1, s, side * (kerb + 0.55));
           const key = `${Math.round(q.x)},${Math.round(q.z)}`;
           if (this.taken.has(key) || Math.hypot(q.x - at.x, q.z - at.z) > 75 || world.inBuilding(q.x, q.z, 0.5) || nav.inRoad(q.x, q.z)) continue;
-          list.push({ x: q.x, z: q.z, key, turn: n % 6 });
+          list.push({ x: q.x, z: q.z, key, yaw: Math.atan2(q.fx, q.fz) + Math.PI / 2 });
         }
       }
     }
@@ -481,14 +395,10 @@ class Heaps {
   }
 
   #draw() {
-    const m = new THREE.Matrix4(), world = this.game.world;
-    let n = 0;
-    for (const bag of this.list) {
-      if (this.taken.has(bag.key)) continue;
-      this.mesh.setMatrixAt(n++, m.makeRotationY(bag.turn).setPosition(bag.x, world.floorAt(bag.x, bag.z), bag.z));
-    }
-    this.mesh.count = n;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    const { world, dressing } = this.game; if (!dressing) return;
+    const want = new Map(this.list.filter((bag) => !this.taken.has(bag.key)).map((bag) => [bag.key, bag]));
+    for (const [key, mark] of this.out) if (!want.has(key)) { dressing.removeSquare(mark); this.out.delete(key); }
+    for (const [key, bag] of want) if (!this.out.has(key)) { this.out.set(key, `heap:${key}`); dressing.addItems(`heap:${key}`, [{ kind: 'trashbags', x: bag.x, y: world.floorAt(bag.x, bag.z), z: bag.z, yaw: bag.yaw, few: 6 }]); }
   }
 
   // the nearest heap to a truck that nobody is after yet
@@ -504,17 +414,18 @@ class Heaps {
   }
 
   take(bag) { this.taken.add(bag.key); this.#draw(); }
+  clear() { this.list = []; this.#draw(); }
 }
 
 const CARTS = {
   lunch: [
-    { name: 'HALAL BROTHERS', colour: 0xf2b21c, what: 'Chicken over rice', cost: 9, food: 55 },
-    { name: 'SABRETTI HOT DOGS', colour: 0x1d5fb4, what: 'Hot dog with everything', cost: 4, food: 22 },
-    { name: 'DOSA ON WHEELS', colour: 0xc8452f, what: 'Masala dosa', cost: 10, food: 50 },
+    { name: 'HALAL BROTHERS', sign: 'HALAL', colour: 0xf2b21c, what: 'Chicken over rice', cost: 9, food: 55 },
+    { name: 'SABRETTI HOT DOGS', sign: 'HOT DOGS', colour: 0x1d5fb4, what: 'Hot dog with everything', cost: 4, food: 22 },
+    { name: 'DOSA ON WHEELS', sign: 'DOSA', colour: 0xc8452f, what: 'Masala dosa', cost: 10, food: 50 },
   ],
   night: [
-    { name: 'HALAL BROTHERS', colour: 0xf2b21c, what: 'Combo platter, white sauce', cost: 10, food: 60 },
-    { name: 'EL REY TACOS', colour: 0x2f8f4a, what: 'Three tacos', cost: 9, food: 45 },
+    { name: 'HALAL BROTHERS', sign: 'HALAL', colour: 0xf2b21c, what: 'Combo platter, white sauce', cost: 10, food: 60 },
+    { name: 'EL REY TACOS', sign: 'TACOS', colour: 0x2f8f4a, what: 'Three tacos', cost: 9, food: 45 },
   ],
 };
 
@@ -539,7 +450,7 @@ export class Routines {
   clear() {
     for (const job of this.all) job.thing.remove();
     this.all = [];
-    this.heaps.mesh.count = 0;
+    this.heaps.clear();
   }
 
   // a stretch of kerb round the player that he is not looking at, if near
@@ -551,12 +462,14 @@ export class Routines {
       const edge = pick(edges);
       if (edge.len < 30 || edge.width < 9 || edge.name === 'Shipyard Road') continue;
       const s = 10 + Math.random() * (edge.len - 20), dir = edge.oneway || (Math.random() < 0.5 ? 1 : -1);
-      const q = nav.point(edge, dir, s, edge.width / 2 + 1.4);
+      const kerb = this.game.kerbs.berth(edge, dir > 0 ? s : edge.len - s, dir);
+      if (kerb == null) continue;
+      const q = nav.point(edge, dir, s, kerb + 1.4);
       const dx = q.x - p.x, dz = q.z - p.z, d = Math.hypot(dx, dz);
       if (d < near || d > far || (d < 55 && (dx * look.x + dz * look.z) / d > 0.5)) continue;
       if (world.inBuilding(q.x, q.z, 1) || world.deckAt(q.x, q.z) || nav.inRoad(q.x, q.z)) continue;
       if (this.all.some((o) => Math.hypot(o.thing.pos.x - q.x, o.thing.pos.z - q.z) < 25) || !this.game.fleet.free(q.x, q.z, 6)) continue;
-      return { edge, s, dir, side: Math.random() < 0.5 ? 1 : -1 };
+      return { edge, s, dir, kerb, side: Math.random() < 0.5 ? 1 : -1 };
     }
     return null;
   }

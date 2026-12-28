@@ -2,6 +2,7 @@
 // at the corners.
 import { WIDE } from './scale.js';
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const short = (name) => name.replace(/\bStreet\b/, 'St').replace(/\bAvenue\b/, 'Ave').replace(/\bEast\b/, 'E').replace(/\bWest\b/, 'W').replace(/\bPlace\b/, 'Pl').replace(/\bSquare\b/, 'Sq');
@@ -113,7 +114,7 @@ export class Streets {
     const group = new THREE.Group();
     if (!posts.length) return group;
     const pole = new THREE.Mesh(mergeGeometries(posts), new THREE.MeshStandardMaterial({ color: 0x51565b, roughness: 0.45, metalness: 0.7 }));
-    const map = new THREE.CanvasTexture(canvas);
+    const map = once(new THREE.CanvasTexture(canvas));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 8;
     const geometry = new THREE.BufferGeometry();

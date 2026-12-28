@@ -264,7 +264,8 @@ export class Hud {
     g.translate(-centre.x, -centre.z);
     const reach = Math.hypot(c.width, c.height) / scale;
     const country = big && !!this.chart.image && Chart.far(scale);
-    if (country) this.chart.draw(g, centre, reach, scale); else this.view.draw(g, centre, reach, scale, big ? this.chart : null);
+    if (country) this.chart.draw(g, centre, reach, scale); else if (big) this.view.draw(g, centre, reach, scale, this.chart);
+    else this.view.small(g, centre, Math.hypot(cx, Math.max(cy, c.height - cy)) / scale, scale);
     const view = g.getTransform();
     const where = (x, z) => [view.a * x + view.c * z + view.e, view.b * x + view.d * z + view.f];
     this.where = where;
@@ -758,11 +759,11 @@ export class Hud {
       let el = this.marks.get(key);
       if (!el) { el = document.createElement('div'); holder.append(el); this.marks.set(key, el); }
       used.add(key);
-      el.textContent = `${m.name ? `${m.name}\n` : '◆ '}${length(d)}`;
-      el.style.whiteSpace = 'pre';
+      // words only when they change, and moved without the page being laid out again
+      const words = `${m.name ? `${m.name}\n` : '◆ '}${length(d)}`;
+      if (el.words !== words) { el.textContent = el.words = words; el.style.whiteSpace = 'pre'; }
       el.style.color = hex(m.colour);
-      el.style.left = `${Math.max(60, Math.min(innerWidth - 60, x))}px`;
-      el.style.top = `${Math.max(90, Math.min(innerHeight - 190, y))}px`;
+      el.style.translate = `${Math.max(60, Math.min(innerWidth - 60, x)).toFixed(1)}px ${Math.max(90, Math.min(innerHeight - 190, y)).toFixed(1)}px`;
     }
     for (const [key, el] of this.marks) if (!used.has(key)) { el.remove(); this.marks.delete(key); }
   }

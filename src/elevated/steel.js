@@ -4,7 +4,6 @@
 // and up each face a point is.
 import * as THREE from 'three';
 import { NIGHT } from '../world.js';
-import { NOISE_GLSL } from '../shade.js';
 
 // what a face is made of; LIT is added where a row of lamps hangs over it
 export const PAINT = 0, PLATE = 1, TIMBER = 2, RAIL = 3, CONCRETE = 4, TACTILE = 5, PANE = 6, LAMP = 7, CARD = 8, INSIDE = 9, FLUTED = 10, DARK = 11, HEAD = 12, TAIL = 13, SHELL = 14, TREAD = 15, LIT = 32;
@@ -201,8 +200,8 @@ vEnds = ${train ? 'position.x > 0.0 ? state.z : state.w' : '0.0'};
 ${train ? `transformed.x += slide * ${(CAR.door * 0.94).toFixed(3)} * (position.z > 0.0 ? state.x : state.y);` : ''}`)
       .replace('#include <uv_vertex>', '');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float night;\nvarying vec2 vMet;\nvarying float vEnds;\n${NOISE_GLSL.replaceAll('shHash', 'elHash').replaceAll('shNoise', 'elNoise')}`)
-      .replace('#include <color_fragment>', LOOK.replaceAll('shNoise', 'elNoise').replace('RUST', train ? '0.0' : '1.0'))
+      .replace('#include <common>', `#include <common>\nuniform float night;\nvarying vec2 vMet;\nvarying float vEnds;`)
+      .replace('#include <color_fragment>', LOOK.replace('RUST', train ? '0.0' : '1.0'))
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rough;')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metal;')
       .replace('#include <emissivemap_fragment>', `// in a car the light comes down from the strips: seats and floor catch it, the ceiling less

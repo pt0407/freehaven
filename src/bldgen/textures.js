@@ -2,6 +2,7 @@
 // stone, paint, timber and tar, each with its relief. One texture
 // array holds them all, so a block of the city is one draw.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 import { rng } from '../util.js';
 
 export const SIDE = 512;
@@ -137,7 +138,7 @@ function array(data, layers) {
   t.generateMipmaps = true;
   t.anisotropy = 8;
   t.needsUpdate = true;
-  return t;
+  return once(t);
 }
 
 let made = null;

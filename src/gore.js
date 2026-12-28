@@ -343,7 +343,7 @@ export class Gore {
 
   // shaders for wounded skin take a moment to build: do it while loading, not
   // at the first shot. the body is kept so the built programs are kept too
-  async warm(renderer, scene, camera, person) {
+  samples(person) {
     const skin = this.#skin(person);
     const loose = new THREE.Group();
     for (const { mesh, uniforms } of skin.meshes) {
@@ -356,10 +356,11 @@ export class Gore {
       }
     }
     loose.add(new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), this.meat), new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.1), this.bone));
-    scene.add(person.root, loose);
-    await renderer.compileAsync(scene, camera);
-    scene.remove(person.root, loose);
+    // and a stump, which bends with whoever it is on
+    const { mesh } = skin.meshes[0];
+    for (const m of [this.meat, this.bone]) { const stump = new THREE.SkinnedMesh(mesh.geometry, m); stump.bind(mesh.skeleton, mesh.bindMatrix); loose.add(stump); }
     this.warmed = person;
+    return [person.root, loose];
   }
 
   // ---- marks on the world ----
@@ -848,7 +849,7 @@ export class Gore {
     const build = (lists, extra) => {
       const out = new THREE.BufferGeometry();
       for (const key of names) {
-        const array = key === 'skinIndex' ? new Uint16Array(data[key]) : new Float32Array(data[key]);
+        const array = key === 'skinIndex' ? new Uint8Array(data[key]) : new Float32Array(data[key]);      // (bytes, as on a whole body: another layout would be another shader)
         out.setAttribute(key, new THREE.BufferAttribute(array, size[key]));
       }
       for (const [key, value] of Object.entries(extra || {})) out.setAttribute(key, value);

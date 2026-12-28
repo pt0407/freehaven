@@ -1,6 +1,7 @@
 // What the generated country is covered with: grass, straw, soil, rock and sand
 // close to, all from the colour of the map; and the surface of its water.
 import * as THREE from 'three';
+import { once } from '../pace.js';
 
 // four grey patterns that repeat, one in each channel: grass, gravel, rock, ripples
 let made = null;
@@ -26,13 +27,13 @@ function patterns() {
   made.wrapS = made.wrapT = THREE.RepeatWrapping;
   made.magFilter = THREE.LinearFilter; made.minFilter = THREE.LinearMipmapLinearFilter;
   made.generateMipmaps = true; made.anisotropy = 8; made.needsUpdate = true;
-  return made;
+  return once(made);
 }
 
 // the map's own colour, given grain by what it is the colour of
 export function groundMaterial(map, woods, size) {
   const mask = new THREE.DataTexture(woods, Math.sqrt(woods.length), Math.sqrt(woods.length), THREE.RedFormat);
-  mask.magFilter = mask.minFilter = THREE.LinearFilter; mask.needsUpdate = true;
+  mask.magFilter = mask.minFilter = THREE.LinearFilter; mask.needsUpdate = true; once(mask);
   const m = new THREE.MeshStandardMaterial({ map, roughness: 0.96 });
   m.userData.extra = [mask];
   m.onBeforeCompile = (shader) => {

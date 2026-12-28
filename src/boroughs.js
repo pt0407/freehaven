@@ -7,11 +7,13 @@ import * as THREE from 'three';
 import { Buildings } from './bldgen/index.js';
 import { make, Works } from './bldgen/make.js';
 import { recordOf } from './bldgen/lots.js';
-import { pace, settled } from './pace.js';
+import { pace, settled, through } from './pace.js';
 import { BUILT, CITY } from './state.js';
 import { WIDE, GROW } from './scale.js';
 import { Mesher, tint } from './street/kit.js';
 import { THINGS } from './street/things.js';
+import { asMade, furnish } from './forge/pavement.js';
+import { word } from './forge/form.js';
 import { abroad } from './day.js';
 import { Field, pave, pavingMaterial, fast, KERB, ROADWAY, WALKWAY } from './paving.js';
 import { rng } from './util.js';
@@ -53,6 +55,7 @@ export class Boroughs {
     this.squares = new Map();          // state square -> the cells it filled
     this.roads = new Map();            // cell key -> road segments that reach it
     this.ends = new Map();             // junction -> the roads that end there
+    this.traces = new Map();           // state square -> the keys of both that its streets are under
     this.jobs = [];            // squares being made
     this.works = new Works();
     this.material = pavingMaterial();
@@ -70,11 +73,14 @@ export class Boroughs {
   // ---- what the state map hands over ----
 
   // `made`: a square of the giga map, which has no record of what stands in its streets
-  addSquare(tag, pieces, ix, iz, size, made) {
+  // Gives way now and then, being run a little each frame
+  *addSquare(tag, pieces, ix, iz, size, made) {
     const filled = new Set();
     this.squares.set(tag, filled);
+    let many = 0;
     for (const list of pieces || []) {
       for (let at = 0; at < list.length;) {
+        if (++many % 120 === 0) yield 'plots';
         const [i, j, height, floors, style, r, g, b, seed, n] = list.subarray(at, at + 10);
         const ring = [];
         for (let k = 0; k < n; k++) ring.push([list[at + 10 + k * 2], list[at + 11 + k * 2]]);
@@ -106,11 +112,16 @@ export class Boroughs {
     for (const cell of filled) this.#drop(cell);
   }
 
-  addRoads(tag, roads) {
+  addRoads(tag, roads) { through(this.laying(tag, roads)); }
+
+  *laying(tag, roads) {
     const filled = this.squares.get(tag);
     if (!filled) return;
     const stale = new Set(), nodes = new Set();
+    const before = this.traces.get(tag) || [[], []];
+    let many = 0;
     for (const [drive, width, oneway, name, flat, walk, , more] of roads) {
+      if (++many % 24 === 0) yield 'roads';
       if (!drive || more?.air) continue;       // a bridge has its own surface (giga/bridges.js)
       const pts = [];
       for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
@@ -152,7 +163,9 @@ export class Boroughs {
         }
       }
     }
-    for (const k of nodes) this.#join(k);
+    this.traces.set(tag, [new Set([...before[0], ...stale]), new Set([...before[1], ...nodes])]);
+    for (const k of nodes) { if (++many % 60 === 0) yield 'joins'; this.#join(k); }
+    yield 'joins';
     for (const k of stale) { this.fields.delete(k); if (this.cells.has(k)) this.#unpave(this.cells.get(k)); }
     // and likewise before its streets arrived
     for (const cell of filled) this.#drop(cell);
@@ -167,8 +180,13 @@ export class Boroughs {
       for (const list of ['buildings', 'things', 'roads']) cell[list] = cell[list].filter((o) => o.tag !== tag);
       if (!cell.buildings.length && !cell.things.length && !cell.roads.length) { this.#unpave(cell); this.cells.delete(cell.k); }
     }
-    for (const map of [this.roads, this.ends]) {
-      for (const [k, list] of map) {
+    // only where its own streets ran: the map has tens of thousands of these
+    const traces = this.traces.get(tag) || [];
+    this.traces.delete(tag);
+    for (const [n, map] of [this.roads, this.ends].entries()) {
+      for (const k of traces[n] || []) {
+        const list = map.get(k);
+        if (!list) continue;
         const rest = list.filter((o) => o.tag !== tag);
         if (rest.length === list.length) continue;
         if (rest.length) map.set(k, rest); else map.delete(k);
@@ -211,8 +229,9 @@ export class Boroughs {
     return kept;
   }
 
-  #plan(cell) {
+  *#plan(cell) {
     const kept = this.#records(cell);
+    yield;
     const around = [];
     for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) around.push(...(this.cells.get(key(cell.i + a, cell.j + c))?.buildings || []));
     const blocks = around.map((b) => {
@@ -226,32 +245,38 @@ export class Boroughs {
       surfaceAt: (x, z) => this.surfaceAt(x, z),
       addWalls() {}, dropWalls() {},
     };
-    const places = [];
+    const places = [], shops = cell.shops = [];
     const records = kept.map((b) => {
       const record = recordOf(b);
       if (record.retail) {
         b.ring.forEach(([ax, az], i) => {
           const [bx, bz] = b.ring[(i + 1) % b.ring.length];
-          const shops = Math.floor(Math.hypot(bx - ax, bz - az) / 6);
-          for (let s = 0; s < shops; s++) {
-            const t = (s + 0.5) / shops;
+          const long = Math.hypot(bx - ax, bz - az), many = Math.floor(long / 6);
+          // the way it looks: whichever side of the wall the pavement is
+          const nx = (bz - az) / (long || 1), nz = (ax - bx) / (long || 1), mx = (ax + bx) / 2, mz = (az + bz) / 2, way = many && (this.surfaceAt(mx + nx * 1.4, mz + nz * 1.4) === 2 ? 1 : this.surfaceAt(mx - nx * 1.4, mz - nz * 1.4) === 2 ? -1 : 0);
+          for (let s = 0; s < many; s++) {
+            const t = (s + 0.5) / many;
             const [name, kind] = NAMES[Math.floor((b.seed * 7 + i * 3 + s * 5) % NAMES.length)];
             places.push({ name, kind, x: ax + (bx - ax) * t, z: az + (bz - az) * t });
+            if (way) shops.push({ kind, x: ax + (bx - ax) * t, z: az + (bz - az) * t, nx: nx * way, nz: nz * way });
           }
         });
       }
       return { ...record, tower: b.height > 30, walls: b.height > 30 ? b.ring.map(() => ({ street: true, trades: [] })) : [] };
     });
-    return new Buildings(here, records, places, this.night, true).plans;
+    yield;
+    return yield* new Buildings(here, records, places, this.night, true).work;
   }
 
   // plans the square and has a worker make it
-  #begin(cell, now) {
-    const plans = this.#plan(cell);
+  *#begin(job, now) {
+    const { cell } = job, plans = yield* this.#plan(cell);
+    yield;
     const floors = plans.map((plan) => Math.min(...plan.b.polygon.map(([x, z]) => this.#ground(x, z))));
-    const job = { cell, order: { plans, floors, x: (cell.i + 0.5) * CELL, z: (cell.j + 0.5) * CELL }, made: null, stage: 0, meshes: [], sign: null };
+    job.order = { plans, floors, x: (cell.i + 0.5) * CELL, z: (cell.j + 0.5) * CELL };
+    yield;
     if (!now) this.works.ask(cell.k, job.order);
-    return job;
+    job.begin = null;
   }
 
   // a little at a time; true once it all stands
@@ -273,6 +298,7 @@ export class Boroughs {
     if (!job.things.next().done) return false;
     for (const mesh of meshes) this.group.add(mesh);
     cell.meshes = meshes;
+    if (cell.made?.length) { this.dressing.addItems(`street:${cell.k}`, cell.made); cell.made = null; }
     cell.signs = job.sign;
     this.#mark(cell, order.plans.length ? 255 : 0);
     return true;
@@ -444,7 +470,9 @@ export class Boroughs {
 
   *#things(cell, add) {
     const m = { paint: new Mesher(), solid: new Mesher(), glow: new Mesher() };
-    const random = rng((cell.i * 73856093 ^ cell.j * 19349663) >>> 0 || 1);
+    const random = rng((cell.i * 73856093 ^ cell.j * 19349663) >>> 0 || 1), { dressing } = this, made = [];
+    // a made model for it where there is one, else the plain drawing
+    const stand = (type, o) => { const list = dressing && asMade({ ...o, type }); if (list) made.push(...list); else THINGS[type]?.(m, o); };
     cell.trees = [];
     const taken = this.world.taken;       // a station's stair, or what stands under the railway
     for (const [n, t] of cell.things.entries()) {
@@ -453,17 +481,20 @@ export class Boroughs {
       const y = this.#ground(t.x, t.z) + (this.surfaceAt(t.x, t.z) === 2 ? KERB : 0);
       const face = this.#facing(t.x, t.z);
       const o = { x: t.x, z: t.z, y, yaw: face.along, v: 0 };
-      if (t.kind === 'trees') cell.trees.push({ x: t.x, z: t.z, dbh: t.value });
+      if (t.kind === 'trees') { cell.trees.push({ x: t.x, z: t.z, dbh: t.value }); if (dressing && this.surfaceAt(t.x, t.z) === 2) stand('pit', o); }
+      else if (dressing && t.kind === 'hydrants') stand('hydrant', { ...o, yaw: face.road });
+      else if (dressing && t.kind === 'newsstands') stand('newsstand', { ...o, yaw: face.road });
+      else if (dressing && t.kind === 'seats') stand('seat', { ...o, yaw: face.road });
       else if (t.kind === 'hydrants') {
         m.solid.post(t.x, y, t.z, 0.56, 0.13, '#17191c', 8);
         m.solid.post(t.x, y + 0.56, t.z, 0.14, 0.15, '#c2c6c9', 8);
         m.solid.box(t.x, y + 0.34, t.z, 0.44, 0.12, 0.12, face.along, '#c2c6c9');
       } else if (t.kind === 'shelters') {
         const side = Math.cos(face.road - (face.along + Math.PI / 2));
-        THINGS.busstop(m, { ...o, yaw: side > 0 ? face.along : face.along + Math.PI, v: 1 + (n % 3) });
-      } else if (t.kind === 'baskets') THINGS.basket(m, { ...o, v: n % 2 });
-      else if (t.kind === 'racks') THINGS.rack(m, { ...o, v: n % 3 ? 0 : 1 + (n % 9) });
-      else if (t.kind === 'links') THINGS.kiosk(m, o);
+        stand('busstop', { ...o, yaw: side > 0 ? face.along : face.along + Math.PI, v: 1 + (n % 3) });
+      } else if (t.kind === 'baskets') stand('basket', { ...o, v: n % 2 });
+      else if (t.kind === 'racks') stand('rack', { ...o, v: n % 3 ? 0 : 1 + (n % 9) });
+      else if (t.kind === 'links') stand('kiosk', o);
       else if (t.kind === 'newsstands') {
         m.solid.box(t.x, y, t.z, 2.6, 2.3, 1.5, face.road, '#2f4a3c');
         m.solid.box(t.x, y + 2.3, t.z, 2.9, 0.12, 1.8, face.road, '#c9ced3');
@@ -495,6 +526,13 @@ export class Boroughs {
           const x = ax + dx * s - dz * side * off, z = az + dz * s + dx * side * off, y = this.#ground(x, z) + KERB;
           if (taken?.(x, z)) continue;
           const ix = dz * side, iz = -dx * side;                  // toward the road
+          if (dressing) {
+            // the old iron ones with a crook at the top keep to some of the smaller streets
+            const crook = !wide && word(road.name || '') % 5 === 0, out = crook ? 0.86 : arm + 0.34, high = crook ? 6.0 : tall + 0.42;
+            made.push({ kind: crook ? 'crooklamp' : 'roadlamp', x, z, y, yaw: Math.atan2(ix, iz), few: 1, words: crook ? '' : `${tall} ${arm}` });
+            lamps?.add(cell.k, x + ix * out, y + high - 0.05, z + iz * out, wide ? 48 : 40, wide ? [5.2, 3.85, 2.3] : [4.4, 3.25, 1.95], 0.62, null, high);
+            continue;
+          }
           m.solid.post(x, y, z, 0.5, 0.16, '#4c5054', 8);
           m.solid.tube([x, y + 0.5, z], [x, y + tall, z], 0.1, '#5a5f64', 7, 0.065);
           m.solid.tube([x, y + tall, z], [x + ix * arm * 0.55, y + tall + 0.4, z + iz * arm * 0.55], 0.055, '#5a5f64', 6, 0.05);
@@ -503,7 +541,7 @@ export class Boroughs {
           const hx = x + ix * (arm + 0.3), hz = z + iz * (arm + 0.3), hy = y + tall + 0.42;
           m.solid.box(hx, hy + 0.04, hz, 0.26, 0.12, 0.7, yaw, '#6a7076');
           m.glow.box(hx, hy, hz, 0.2, 0.04, 0.46, yaw, '#ffe9c8');
-          lamps?.add(cell.k, hx, hy - 0.05, hz, wide ? 38 : 30, wide ? [5.2, 3.85, 2.3] : [4.4, 3.25, 1.95], 0.62, null, tall + 0.4);
+          lamps?.add(cell.k, hx, hy - 0.05, hz, wide ? 48 : 40, wide ? [5.2, 3.85, 2.3] : [4.4, 3.25, 1.95], 0.62, null, tall + 0.4);
         }
       }
     }
@@ -521,9 +559,17 @@ export class Boroughs {
           const side = random() < 0.5 ? 1 : -1, off = road.width / 2 + 0.6;
           const x = ax + ((bx - ax) * s - (bz - az) * side * off) / len, z = az + ((bz - az) * s + (bx - ax) * side * off) / len;
           if (taken?.(x, z)) continue;
-          THINGS.bags(m, { x, z, y: this.#ground(x, z) + KERB, yaw: Math.atan2(bx - ax, bz - az) - Math.PI / 2, v: 2 + Math.floor(random() * 5) });
+          stand('bags', { x, z, y: this.#ground(x, z) + KERB, yaw: Math.atan2(bx - ax, bz - az) - Math.PI / 2, v: 2 + Math.floor(random() * 5) });
         }
       }
+    }
+    if (dressing) {
+      // and what no survey tells of. A town of the wider country is seen to by the dressing itself
+      const city = cell.roads.some((q) => !q.road.out);
+      if (city) made.push(...yield* furnish({ i: cell.i, j: cell.j, shops: cell.shops, roads: cell.roads.filter((q) => !q.road.out) }, {
+        on: (x, z) => this.surfaceAt(x, z) === 2, ground: (x, z) => this.#ground(x, z) + KERB, taken, spots: [...made.map((t) => [t.x, t.z, t.kind === 'shelter' ? 2.2 : t.kind === 'newsstand' ? 1.8 : 0.6]), ...cell.trees.map((t) => [t.x, t.z, 0.9])],
+      }));
+      cell.made = made;
     }
     for (const name of ['solid', 'glow']) {
       yield;
@@ -590,6 +636,7 @@ export class Boroughs {
       this.jobs.splice(this.jobs.indexOf(job), 1);
     }
     if (!cell.meshes) return;
+    this.dressing?.removeSquare(`street:${cell.k}`);
     this.world.lights?.drop(cell.k);
     this.#dispose(cell.meshes, cell.signs);
     cell.meshes = cell.signs = null;
@@ -627,8 +674,12 @@ export class Boroughs {
           }
         }
         if (!next) break;
-        this.jobs.push(pace.timed('plan', () => this.#begin(next, now)));
+        const job = { cell: next, begin: null, order: null, made: null, stage: 0, meshes: [], sign: null };
+        job.begin = this.#begin(job, now);
+        this.jobs.push(job);
       }
+      const planned = this.jobs.find((j) => j.begin);
+      if (planned) { pace.timed('plan', () => planned.begin.next()); continue; }
       const job = this.jobs.find((j) => (j.made ||= now ? make(j.order) : this.works.take(j.cell.k)));
       if (!job) return;
       if (pace.timed('raise', () => this.#raise(job))) this.jobs.splice(this.jobs.indexOf(job), 1);

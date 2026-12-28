@@ -3,6 +3,7 @@
 // take the car.
 import { GROW } from './scale.js';
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pick } from './util.js';
 import { KINDS } from './cars.js';
@@ -187,7 +188,7 @@ export class Town {
     g.textBaseline = 'middle';
     g.font = '700 42px system-ui, sans-serif';
     g.fillText(words, 256, 39, 490);
-    const map = new THREE.CanvasTexture(c);
+    const map = once(new THREE.CanvasTexture(c));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width * 80 / 512), new THREE.MeshBasicMaterial({ map }));
@@ -384,13 +385,18 @@ export class Town {
     return true;
   }
 
-  #fade() {
-    const el = $('fade');
+  // black, and back again once `ready` is (or after three seconds, come what may)
+  #fade(ready = null) {
+    const el = $('fade'), turn = (this.turn = (this.turn || 0) + 1);
     el.style.transition = 'none';
     el.style.opacity = '1';
-    void el.offsetWidth;
-    el.style.transition = 'opacity .45s';
-    el.style.opacity = '0';
+    const lift = () => {
+      if (turn !== this.turn) return;
+      void el.offsetWidth;
+      el.style.transition = 'opacity .45s';
+      el.style.opacity = '0';
+    };
+    if (ready) Promise.race([ready, new Promise((late) => setTimeout(late, 3000))]).then(lift); else lift();
   }
 
   enter(door) {
@@ -406,6 +412,7 @@ export class Town {
     g.look.glimpse(door, flat ? 9 : 0);
     const room = buildRoom(door.place?.room || 'home', door.id + 3, cx, cz);
     if (room.type === 'home') this.home.furnish(room, !!door.flat && door.flat.id === this.life.home);
+    this.#fade(room.ready);
     g.scene.add(room.group);
     g.famous?.hush();
     g.routines?.clear();

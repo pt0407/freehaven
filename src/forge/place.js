@@ -9,15 +9,18 @@ import { dice, hash, word, PANEL } from './form.js';
 import { noise } from '../giga/land.js';
 import { RUN } from '../giga/junctions.js';
 import { Shelf } from './shelf.js';
+import { TALL } from './pavement.js';
 
 const CELL = 96, REACH = [92, 235, 980], SOLID = 46, LIT = 95;      // small things, large ones, and what stands on the skyline
 // how many panels go up as one piece where the ground is level
 const TOGETHER = { picket: 3, plankfence: 3, ironfence: 3, chainlink: 2, gardenwall: 3, railfence: 3, wirefence: 3, hedge: 3, guardrail: 4, jersey: 4 };
 // what a car goes through rather than into
-const SOFT = new Set(['picket', 'plankfence', 'chainlink', 'railfence', 'wirefence', 'mailbox', 'pathlight', 'wheeliebin', 'bench', 'adirondack', 'patioset', 'wickersofa', 'kettlebbq', 'gasbbq', 'swingset', 'trampoline', 'doghouse', 'wheelbarrow', 'kayaks', 'saleboard', 'kidsbike', 'toys', 'hoop', 'stopsign', 'streetname', 'cone', 'worksdrum', 'barricade', 'milemarker', 'trashbags', 'boxes', 'cart', 'newsbox', 'litterbin', 'picnictable', 'beehives', 'scarecrow', 'coop', 'trellis', 'topiary', 'urn', 'birdbath', 'farmgate', 'crates', 'tyres', 'hydrant', 'pallets', 'mower', 'gate', 'squarebales', 'barrel', 'drums', 'flagpole', 'trough', 'firepit', 'lamppost']);
+const SOFT = new Set(['picket', 'plankfence', 'chainlink', 'railfence', 'wirefence', 'mailbox', 'pathlight', 'wheeliebin', 'bench', 'adirondack', 'patioset', 'wickersofa', 'kettlebbq', 'gasbbq', 'swingset', 'trampoline', 'doghouse', 'wheelbarrow', 'kayaks', 'saleboard', 'kidsbike', 'toys', 'hoop', 'stopsign', 'streetname', 'cone', 'worksdrum', 'barricade', 'milemarker', 'trashbags', 'boxes', 'cart', 'newsbox', 'litterbin', 'picnictable', 'beehives', 'scarecrow', 'coop', 'trellis', 'topiary', 'urn', 'birdbath', 'farmgate', 'crates', 'tyres', 'hydrant', 'pallets', 'mower', 'gate', 'squarebales', 'barrel', 'drums', 'flagpole', 'trough', 'firepit', 'lamppost',
+  // and in the city
+  'wirebasket', 'aboard', 'cafeset', 'milkcrates', 'bales', 'fruitstall', 'flowerstall', 'planterbox', 'bicycle', 'ebike', 'moped', 'handtruck', 'delivery', 'shopping', 'parksign', 'parkmeter', 'letterbox', 'relaybox', 'firebox', 'payphone', 'busstop', 'foodcart', 'steamstack', 'bikehoop', 'hirescooter', 'hirebike', 'skateboard']);
 // what stands on a post stops him at the post, this far round it; under these he walks
-const POST = { stopsign: 0.12, streetname: 0.12, lamppost: 0.16, lightmast: 0.35, flagpole: 0.12, hoop: 0.15, milemarker: 0.08, billboard: 0.6, windpump: 1.1, watertower: 2.6, turbine: 2.1 };
-const UNDER = new Set(['pergola', 'lagoon', 'shelter']);
+const POST = { roadlamp: 0.16, crooklamp: 0.24, parksign: 0.06, busstop: 0.07, stopsign: 0.12, streetname: 0.12, lamppost: 0.16, lightmast: 0.35, flagpole: 0.12, hoop: 0.15, milemarker: 0.08, billboard: 0.6, windpump: 1.1, watertower: 2.6, turbine: 2.1 };
+const UNDER = new Set(['pergola', 'lagoon', 'shelter', 'shedbay']);
 const upper = (s) => s.toUpperCase().replace(/[^A-Z0-9 .&'/-]/g, '');
 
 export class Places {
@@ -57,6 +60,17 @@ export class Places {
     this.squares.set(key, plots);
     this.at.x = 1e9;
   }
+
+  // things of a city street, each with its place already: { kind, x, y, z, yaw, few, words }
+  addItems(key, items) {
+    if (this.squares.has(key)) this.removeSquare(key);
+    const plots = new Map(), tile = {}, { fx, fz } = this.game.state;
+    for (const t of items) { const ring = TALL.has(t.kind) ? 1 : 0, i = Math.floor(t.x / 24), j = Math.floor(t.z / 24), k = `${ring}|${i}|${j}`; let p = plots.get(k); if (!p) plots.set(k, p = { ring, x: (i + 0.5) * 24, z: (j + 0.5) * 24, work: this.#set, about: [], tile, base: 0, seed: hash(Math.round((i * 24 + fx) / 8) * 31 + Math.round((j * 24 + fz) / 8) + ring * 7919) }); p.about.push(t); }
+    for (const p of plots.values()) { const g = this.grid[p.ring], k = this.#key(p.x, p.z); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
+    this.squares.set(key, [...plots.values()]);
+    this.at.x = 1e9;
+  }
+  #set(items) { for (const t of items) this.put(t.kind, t.x, t.z, t.yaw, { few: t.few, seed: t.seed ?? null, words: t.words, y: t.y, k: t.k ?? 1, road: true, flat: true, sink: 0.004 }); }
 
   removeSquare(key) {
     for (const p of this.squares.get(key) || []) { this.#clear(p); const g = this.grid[p.ring], k = this.#key(p.x, p.z), left = g.get(k)?.filter((q) => q.tile !== p.tile); if (left?.length) g.set(k, left); else g.delete(k); }
@@ -178,13 +192,13 @@ export class Places {
   height(x, z) { return this.game.state.height(x, z); }
 
   // one thing on the ground. Nothing stands in a road or on a pavement unless told to
-  put(kind, x, z, yaw = 0, { few = 3, seed = null, up = 0, y = null, k = 1, wide = 1, words = '', road = false, sink = 0.03 } = {}) {
+  put(kind, x, z, yaw = 0, { few = 3, seed = null, up = 0, y = null, k = 1, wide = 1, words = '', road = false, flat = false, sink = 0.03 } = {}) {
     const { state, boroughs } = this.game;
     if (!road && boroughs.surfaceAt(x, z)) return null;
     const ground = y ?? state.height(x, z); if (ground == null || (y == null && state.water(x, z))) return null;
     const n = seed ?? this.seed(kind, few), key = Shelf.key(kind, n, words);
     this.using.set(key, (this.using.get(key) || 0) + 1);
-    const t = this.shelf.add(kind, n, x, ground + up - sink + (road ? boroughs.lift(x, z) : 0), z, yaw, { k, wide, words });
+    const t = this.shelf.add(kind, n, x, ground + up - sink + (road && !flat ? boroughs.lift(x, z) : 0), z, yaw, { k, wide, words });
     this.plot.things.push(t);
     return t;
   }

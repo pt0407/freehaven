@@ -3,6 +3,7 @@
 // and the rest are simply how that car is.
 import { FLEET, MODELS, swingDoor } from './cargen/index.js';
 import { abroad } from './day.js';
+import { Way, safe } from './drivers.js';
 import { clamp, damp, lerp, pick, wrap } from './util.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,6 +16,7 @@ export const TRICKS = {
   hop: { name: 'Hydraulics', key: true, hold: true },
   launch: { name: 'Launch control' }, guard: { name: 'Collision guard' }, armour: { name: 'Armoured' }, tune: { name: 'Musical horn' },
 };
+const way = new Way(), LOOK = [3, 6.5, 10, 14, 19, 25, 32, 41, 52, 66, 84, 106];
 const modelOf = (car) => MODELS[FLEET[car.kind]?.model || car.kind];
 export const tricksOf = (car) => FLEET[car.kind]?.tricks || modelOf(car).tricks || [];
 // how much grip is left off the tarmac
@@ -63,7 +65,7 @@ export class Tricks {
     } else if (id === 'low') { s.low = !s.low; sound.tone(90, 0.3, 0.12, 60); hud.toast(s.low ? 'Low range, all wheels locked' : 'High range'); } else if (id === 'auto') {
       if (s.auto) this.#wheel('You have the wheel');
       else if (!gps.route) hud.toast('Pick a place on the map or phone first');
-      else { s.auto = true; s.lost = s.stuck = s.back = s.round = 0; s.flip = null; sound.ping(); hud.toast(car.kind === 'sovereign' ? 'Chauffeur is driving' : 'Autopilot on. Steer or brake to take over'); }
+      else { s.auto = true; s.lane = s.on1 = s.park = s.bend = null; s.slow = 0; s.lost = s.stuck = s.back = s.round = 0; s.flip = null; sound.ping(); hud.toast(car.kind === 'sovereign' ? 'Chauffeur is driving' : 'Autopilot on. Steer or brake to take over'); }
     } else if (id === 'tow') { if (car.tow) this.drop(car); else this.#hook(car); } else if (id === 'siren') { s.siren = !s.siren; hud.toast(s.siren ? 'Siren on' : 'Siren off'); if (!s.siren) sound.wail(0); } else if (id === 'chime') {
       s.chime = !s.chime;
       s.next = 0;
@@ -245,7 +247,7 @@ export class Tricks {
       if (most < limit) { limit = most; this.block = what; }
     };
     for (const o of g.fleet.cars) if (o !== car && o !== car.tow && Math.abs(o.pos.y - car.pos.y) < 2.5) look(o.pos.x, o.pos.z, o.halfL * (0.4 + 0.6 * Math.abs(Math.cos(o.yaw - car.yaw))), o.halfW * 0.9 + 0.15, o.vel.x * fx + o.vel.y * fz, o);
-    for (const q of g.crowd.peds) if (q.alive) look(q.pos.x, q.pos.z, 0.6, 0.75, 0, q);
+    for (const q of g.crowd.peds) if (q.alive && Math.abs(q.pos.y - car.pos.y) < 2.5) look(q.pos.x, q.pos.z, 0.6, 0.75, 0, q);
     return limit;
   }
 
@@ -280,16 +282,167 @@ export class Tricks {
   }
 
   // is there room to back up
+  // clear to back up: nothing there, and nothing about to be
   #behind(car) {
-    const g = this.game, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw);
-    const hit = (x, z, r) => { const dx = x - car.pos.x, dz = z - car.pos.z, back = -(dx * fx + dz * fz) - car.halfL - r; return back > -1 && back < 1.6 && Math.abs(dx * fz - dz * fx) < car.halfW + 0.7; };
-    return !g.fleet.cars.some((o) => o !== car && o !== car.tow && hit(o.pos.x, o.pos.z, o.halfL * (0.4 + 0.6 * Math.abs(Math.cos(o.yaw - car.yaw))))) && !g.crowd.peds.some((q) => q.alive && hit(q.pos.x, q.pos.z, 0.5));
+    const g = this.game, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), room = 1.6 + Math.max(0, -car.forward) * 0.7;
+    const hit = (x, z, along, across) => { const dx = x - car.pos.x, dz = z - car.pos.z, back = -(dx * fx + dz * fz) - car.halfL - along; return back > -1.5 - along && back < room && Math.abs(dx * fz - dz * fx) < car.halfW + 0.45 + across; };
+    for (const o of g.fleet.cars) {
+      if (o === car || o === car.tow || Math.abs(o.pos.x - car.pos.x) > 26 || Math.abs(o.pos.z - car.pos.z) > 26) continue;
+      const c = Math.abs(Math.cos(o.yaw - car.yaw)), n = Math.abs(Math.sin(o.yaw - car.yaw)), along = o.halfL * c + o.halfW * n, across = o.halfL * n + o.halfW * c;
+      for (const t of o.speed > 0.5 ? [0, 0.6, 1.3] : [0]) if (hit(o.pos.x + o.vel.x * t, o.pos.z + o.vel.y * t, along, across)) return false;
+    }
+    return !g.crowd.peds.some((q) => q.alive && (hit(q.pos.x, q.pos.z, 0.6, 0.6) || hit(q.pos.x + (q.vel?.x || 0) * 0.8, q.pos.z + (q.vel?.z || 0) * 0.8, 0.6, 0.6)));
+  }
+
+  // what is on the way it is going to take, round the corner and all, and how
+  // fast it may go for that
+  #watch(car, limit, at, side, going) {
+    const g = this.game, fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), reach = 14 + car.speed * 3;
+    this.block = null;
+    this.gap = 1e9;
+    way.start(car.pos.x, car.pos.z);
+    // from where it is now, across to where it means to be no faster than it can steer
+    const o = at(0), now = (car.pos.z - o.z) * o.fx - (car.pos.x - o.x) * o.fz, over = Math.max(7, Math.abs(side - now) * 3.6);
+    for (const d of LOOK) { const q = at(d), t = Math.min(1, d / over), w = now + (side - now) * t * t * (3 - 2 * t); way.add(q.x - q.fz * w, q.z + q.fx * w); if (d > reach) break; }
+    for (const o of g.fleet.cars) {
+      if (o === car || o === car.tow || Math.abs(o.pos.y - car.pos.y) > 2.5) continue;
+      const dx = o.pos.x - car.pos.x, dz = o.pos.z - car.pos.z;
+      if (Math.abs(dx) > reach + 12 || Math.abs(dz) > reach + 12) continue;
+      const sn = Math.abs(Math.sin(o.yaw) * fz - Math.cos(o.yaw) * fx), cs = Math.sqrt(Math.max(0, 1 - sn * sn));
+      let d = way.meets(o.pos.x, o.pos.z, car.halfW + 0.25 + o.halfW * cs + (sn > 0.12 ? o.halfL * sn * 0.9 : 0)), lead = 0;
+      if (d >= 0) {
+        if (d < car.halfL * 0.5 && dx * fx + dz * fz < car.halfL * 0.5) continue;
+        lead = Math.max(0, o.vel.x * way.fx + o.vel.y * way.fz);
+      } else if (o.speed > 1.5) {
+        // about to come across in front of it
+        d = way.meets(o.pos.x + o.vel.x * 1.1, o.pos.z + o.vel.y * 1.1, car.halfW + 0.5 + o.halfW * cs + o.halfL * sn * 0.8);
+        if (d < car.halfL || sn < 0.4) continue;
+      } else continue;
+      const gap = d - car.halfL - o.halfL * cs - o.halfW * sn, v = safe(gap - (going ? 0.9 : o.speed < 0.3 && o.type !== 'traffic' ? 3.6 : 2.2), lead, 4.6, 0.3);
+      if (v < limit) { limit = v; this.block = o; this.gap = gap; }
+    }
+    for (const q of g.people || []) {
+      if (Math.abs(q.y - car.pos.y) > 2.5 || Math.abs(q.x - car.pos.x) > reach || Math.abs(q.z - car.pos.z) > reach) continue;
+      const d = way.meets(q.x, q.z, car.halfW + (q.soon ? 0.6 : 0.9));
+      if (d < 0) continue;
+      const v = safe(d - car.halfL - 2.4, 0, 5.2, 0.3);
+      if (v < limit) { limit = v; this.block = q; this.gap = d; }
+    }
+    return limit;
+  }
+
+  // how far to the right of the middle it should be: in the lane for the next
+  // turn, or past somebody slow
+  #lane(car, s, near, dir, at) {
+    const g = this.game, { nav, drivers } = g.fleet, e = s.edge, n = nav.lanes(e), b = this.block;
+    if (n < 2) return nav.laneAt(e, 0);
+    if (s.on1 !== e) { s.on1 = e; s.lane = clamp(s.lane ?? (e.oneway ? n >> 1 : e.quick ? 1 : 0), 0, n - 1); }
+    const here = at(0), then = at(clamp(24 + car.speed * 4, 34, 90)), turn = here.fx * then.fz - here.fz * then.fx;
+    const open = (l) => l >= 0 && l < n && drivers.beside(car, nav.laneAt(e, l) - s.keep, car.speed);
+    if (Math.abs(turn) > 0.5) {
+      const next = s.lane + Math.sign((turn > 0 ? n - 1 : 0) - s.lane);
+      if (next !== s.lane && open(next)) s.lane = next;
+    } else if (b?.type && this.gap < 12 + car.speed * 2.4 && b.speed < s.free * 0.6 && !(b.waiting && b.speed < 0.5)) {
+      // someone slow, or stopped for good: past them on the side there is room
+      if ((s.slow = (s.slow || 0) + 0.2) > 0.6) for (const l of [s.lane - 1, s.lane + 1]) if (open(l)) { s.lane = l; s.slow = -2; break; }
+    } else s.slow = Math.min(0, (s.slow || 0) + 0.2);
+    return nav.laneAt(e, s.lane);
+  }
+
+  // the way round the next corner, from the lane it is in to the one it wants
+  // after it, worked out once and then followed
+  #bend(car, s, at) {
+    const g = this.game, { nav } = g;
+    let far = 0, most = 0.55;
+    for (let d = 3; d < 36; d += 2) {
+      const a = at(Math.max(0, d - 8)), b = at(d + 8), t = Math.abs(wrap(Math.atan2(b.fx, b.fz) - Math.atan2(a.fx, a.fz)));
+      if (t > most + 0.02) { most = t; far = d; }
+    }
+    if (!far || most > 2.5) return null;
+    const a = at(Math.max(0, far - 11)), b = at(far + 12), det = a.fx * b.fz - a.fz * b.fx, way = Math.sign(det);
+    if (Math.abs(det) < 0.35) return null;
+    const n = nav.nearest(b.x, b.z, (e) => e.drive), e = n && n.distance < 9 ? n.edge : null, lanes = e ? nav.lanes(e) : 1, lane = way > 0 ? lanes - 1 : 0;
+    const L = s.keep, N = e ? nav.laneAt(e, lane) : L;
+    // where the two lanes cross
+    const px = b.x - b.fz * N - (a.x - a.fz * L), pz = b.z + b.fx * N - (a.z + a.fx * L), u = (px * b.fz - pz * b.fx) / det, X = a.x - a.fz * L + a.fx * u, Z = a.z + a.fx * L + a.fz * u;
+    const half = Math.tan(Math.min(1.2, most / 2)), r = clamp(way > 0 ? 8.5 : 12, 6, Math.max(6, (u - 1) / half)), back = Math.min(r * half, Math.max(3, u - 0.5));
+    if (u < 3 || Math.hypot(X - car.pos.x, Z - car.pos.z) > back + 30) return null;
+    const A = [X - a.fx * back, Z - a.fz * back], B = [X + b.fx * back, Z + b.fz * back], h = back * 0.6, x = [car.pos.x], z = [car.pos.z], run = [0];
+    const add = (px2, pz2) => { const i = x.length - 1, l = Math.hypot(px2 - x[i], pz2 - z[i]); if (l < 0.25) return; x.push(px2); z.push(pz2); run.push(run[i] + l); };
+    // still coming into its lane as it gets there
+    const lead = Math.hypot(A[0] - car.pos.x, A[1] - car.pos.z);
+    if (lead > 8) add(A[0] - a.fx * lead * 0.35, A[1] - a.fz * lead * 0.35);
+    const from = (add(A[0], A[1]), run.at(-1));
+    for (let i = 1; i <= 10; i++) {
+      const t = i / 10, k = 1 - t, a3 = k * k * k, b3 = 3 * k * k * t, c3 = 3 * k * t * t, d3 = t * t * t;
+      add(a3 * A[0] + b3 * (A[0] + a.fx * h) + c3 * (B[0] - b.fx * h) + d3 * B[0], a3 * A[1] + b3 * (A[1] + a.fz * h) + c3 * (B[1] - b.fz * h) + d3 * B[1]);
+    }
+    const end = run.at(-1);
+    add(B[0] + b.fx * 40, B[1] + b.fz * 40);
+    return { x, z, run, from, end, now: 0, i: 1, edge: e, lane, keep: N, way, pace: Math.sqrt(2.7 * r), t: 0 };
+  }
+
+  // so far along it, and the spot some metres farther on
+  #along(bend, car) {
+    const { x, z, run } = bend;
+    let best = 1e9;
+    for (let i = Math.max(1, bend.i - 1); i < Math.min(x.length, bend.i + 4); i++) {
+      const dx = x[i] - x[i - 1], dz = z[i] - z[i - 1], l = run[i] - run[i - 1], t = clamp(((car.pos.x - x[i - 1]) * dx + (car.pos.z - z[i - 1]) * dz) / (l * l), 0, 1), d = Math.hypot(x[i - 1] + dx * t - car.pos.x, z[i - 1] + dz * t - car.pos.z);
+      if (d < best - 0.01) { best = d; bend.i = i; bend.now = Math.max(bend.now, run[i - 1] + l * t); }
+    }
+    bend.off = best;
+    return (d) => {
+      const want = Math.min(run.at(-1), bend.now + d);
+      let i = 1;
+      while (i < x.length - 1 && run[i] < want) i++;
+      const l = run[i] - run[i - 1], t = (want - run[i - 1]) / l, dx = x[i] - x[i - 1], dz = z[i] - z[i - 1];
+      return { x: x[i - 1] + dx * t, z: z[i - 1] + dz * t, fx: dx / l, fz: dz / l };
+    };
+  }
+
+  // there: in to the kerb at the first gap, and only then is the ride over
+  #park(car, s, dt) {
+    const g = this.game, { nav } = g, p = s.park, n = nav.nearest(car.pos.x, car.pos.z, (q) => q === p.edge);
+    const now = p.dir > 0 ? n.s : p.edge.len - n.s, left = p.at - now, lat = ((car.pos.z - n.z) * n.fx - (car.pos.x - n.x) * n.fz) * p.dir;
+    p.t += dt;
+    p.still = car.speed < 0.25 ? p.still + dt : 0;
+    if (left < 0.5 || p.t > 16 || p.still > 2.5) {
+      if (car.speed < 0.4 || p.t > 18) { s.park = null; this.#wheel('You have arrived'); g.sound.ping(); }
+      return { throttle: car.speed > 0.4 ? -0.5 : 0, steer: 0, hand: car.speed < 1 };
+    }
+    const at = (d) => { const t = clamp(d / Math.max(9, Math.min(left, 20)), 0, 1); return nav.point(p.edge, p.dir, Math.min(p.edge.len, now + d), lat + (p.lat - lat) * t * t * (3 - 2 * t)); };
+    const to = at(clamp(3.5 + car.speed * 0.45, 4, 9)), turn = wrap(Math.atan2(to.x - car.pos.x, to.z - car.pos.z) - car.yaw), gap = Math.max(4, Math.hypot(to.x - car.pos.x, to.z - car.pos.z));
+    const limit = this.#watch(car, Math.min(8, Math.sqrt(2 * 2.2 * Math.max(0, left - 0.4)) + 0.4), at, 0, true), over = car.speed - limit;
+    car.blink = 2;
+    s.off = 0.4;
+    return { steer: clamp(-Math.atan(2 * car.wheelbase * Math.sin(turn) / gap) / lerp(0.62, 0.15, clamp(car.speed / 34, 0, 1)), -1, 1), hand: false, throttle: over > 0.3 ? -clamp(over / 3, 0.1, 1) : over < -0.3 ? 0.3 : 0.03 };
+  }
+
+  // is there anywhere to leave it just ahead
+  #space(car) {
+    const g = this.game, { nav } = g, n = nav.nearest(car.pos.x, car.pos.z, (q) => q.drive), e = n?.edge;
+    if (!e || e.pace || e.open || n.distance > e.width / 2) return null;
+    const dir = n.fx * Math.sin(car.yaw) + n.fz * Math.cos(car.yaw) >= 0 ? 1 : -1, now = dir > 0 ? n.s : e.len - n.s, slots = g.density.curbs.get(e) || [];
+    for (let d = 9 + car.speed * car.speed / 5; d < 60; d += 3) {
+      const at = now + d, s = dir > 0 ? at : e.len - at, kerb = at < e.len - 9 ? g.kerbs.berth(e, s, dir) : null;
+      if (kerb == null) continue;
+      const lat = kerb - car.halfW - 0.35, q = nav.point(e, dir, at, lat);
+      if (slots.some((o) => o.id != null && Math.hypot(o.x - q.x, o.z - q.z) < 7.5) || g.fleet.cars.some((o) => o !== car && o.speed < 1 && Math.hypot(o.pos.x - q.x, o.pos.z - q.z) < 6.5)) continue;
+      return { edge: e, dir, at, lat, t: 0, still: 0 };
+    }
+    return null;
   }
 
   #pilot(car, s, dt, input) {
     const g = this.game, r = g.gps.route;
     if (input && (Math.abs(input.steer) > 0.1 || input.throttle < 0 || input.hand)) { this.#wheel('You have the wheel'); return null; }
-    if (!r && s.close) { s.close = false; this.#wheel('You have arrived'); g.sound.ping(); return { throttle: 0, steer: 0, hand: true }; }
+    if (s.park) return this.#park(car, s, dt);
+    if (s.close && (!r || g.gps.left < 30)) {
+      s.close = false;
+      s.park = this.#space(car);
+      if (s.park) return this.#park(car, s, dt);
+      if (!r) { this.#wheel('You have arrived'); g.sound.ping(); return { throttle: 0, steer: 0, hand: true }; }
+    }
     s.close = !!r && g.gps.left < 70;
     if (!r || r.gap > 45) { if ((s.lost += dt) > 4) this.#wheel('No way to follow. You have the wheel'); return { throttle: 0, steer: 0, hand: car.speed > 0.5 }; }
     s.lost = 0;
@@ -311,20 +464,34 @@ export class Tricks {
       // which side of the line is his
       const near = g.nav.nearest(to.x, to.z, (e) => e.drive), e = near?.edge;
       s.edge = e && Math.hypot(near.x - to.x, near.z - to.z) < 8 ? e : null;
-      const n = s.edge ? g.nav.lanes(e) : 1;
-      s.side = !s.edge ? 0 : g.nav.laneAt(e, e.oneway ? n >> 1 : e.quick ? 1 : 0);
+      s.keep ??= 0;
+      if (!s.bend) s.side = s.edge ? this.#lane(car, s, near, to.fx * near.fx + to.fz * near.fz >= 0 ? 1 : -1, at) : 0;
       const own = g.nav.nearest(car.pos.x, car.pos.z, (q) => q.drive);
       s.on = own && Math.hypot(own.x - car.pos.x, own.z - car.pos.z) < own.edge.width / 2 ? own : null;
     }
-    s.keep = (s.keep ?? s.side) + clamp(s.side - (s.keep ?? s.side), -2 * dt, 2 * dt);
+    // how far off the line it is now, and over to its lane no faster than it rolls
+    const o = at(0), off = (car.pos.z - o.z) * o.fx - (car.pos.x - o.x) * o.fz, slide = Math.min(2, 0.4 + car.speed * 0.25) * dt;
+    s.keep = (s.keep ?? s.side) + clamp(s.side - (s.keep ?? s.side), -slide, slide);
     // past something in the way: over towards the middle of the road for a moment
     if (s.round > 0) s.round -= dt;
-    s.wide = (s.wide || 0) + clamp((s.round > 0 ? 2.7 : 0) - (s.wide || 0), -1.6 * dt, 3 * dt);
-    const side = s.keep - s.wide, tx = to.x - to.fz * side, tz = to.z + to.fx * side;
+    // and only while nobody is coming past on that side
+    const pass = s.round > 0 && ((s.wide || 0) > 1.8 || g.fleet.drivers.beside(car, -2.7, 2));
+    s.wide = (s.wide || 0) + clamp((pass ? 2.7 : 0) - (s.wide || 0), -1.6 * dt, 3 * dt);
+    const side = clamp(s.keep - s.wide, off - 3.4, off + 3.4);
+    // a corner coming: the curve through it
+    if (s.bend && ((s.bend.t += dt) > 40 || s.bend.now > s.bend.end + 1 || s.bend.off > 6 || s.back > 0)) {
+      if (s.bend.now > s.bend.end - 1 && s.bend.edge) { s.on1 = s.edge = s.bend.edge; s.lane = s.bend.lane; s.side = s.bend.keep; s.keep = off; s.think = 0.2; }
+      s.bend = null;
+      s.wide = 0;
+    }
+    if (!s.bend && !(s.back > 0) && !s.flip) s.bend = this.#bend(car, s, at);
+    const curve = s.bend ? this.#along(s.bend, car) : null, near = curve && curve(clamp(3 + car.speed * 0.5, 4, 14));
+    const tx = near ? near.x + near.fz * s.wide : to.x - to.fz * side, tz = near ? near.z - near.fx * s.wide : to.z + to.fx * side;
     // as fast as the road is, slower for what is round the bend
     let limit = s.edge?.pace ? s.edge.pace * 1.02 : 11.5;
     if (input?.throttle > 0) limit *= 1.3;
-    for (let d = 4; d < 30 + car.speed * 4; d += 6 + d * 0.12) {
+    if (curve) limit = Math.min(limit, s.bend.now < s.bend.from ? Math.sqrt(s.bend.pace ** 2 + 2 * 3 * (s.bend.from - s.bend.now)) : s.bend.now < s.bend.end - 1.5 ? s.bend.pace : 9);
+    else for (let d = 4; d < 30 + car.speed * 4; d += 6 + d * 0.12) {
       const a = at(Math.max(0, d - 5)), b = at(d + 5), turn = Math.abs(wrap(Math.atan2(b.fx, b.fz) - Math.atan2(a.fx, a.fz)));
       if (turn > 0.06) { const v = clamp(4.2 / turn, 4.2, 70); limit = Math.min(limit, Math.sqrt(v * v + 2 * 4 * Math.max(0, d - 6))); }
     }
@@ -335,14 +502,20 @@ export class Tricks {
       const red = g.traffic.limit({ edge: e, dir, s: dir > 0 ? s.on.s : e.len - s.on.s, halfL: car.halfL, pace: car.speed }, Math.sin(car.yaw), Math.cos(car.yaw));
       if (red != null) limit = Math.min(limit, red);
     }
-    const open = limit;
-    limit = this.#ahead(car, 14 + car.speed * 2.6, limit);
+    // past something with a hand's breadth to spare: gently
+    if (s.round > 0) limit = Math.min(limit, 5.5);
+    const open = s.free = limit;
+    limit = this.#watch(car, limit, curve || at, curve ? -s.wide : side, s.round > 0);
+    if (curve) { car.blink = s.bend.way > 0 ? 2 : 1; s.off = 0.4; }
     const turn = wrap(Math.atan2(tx - car.pos.x, tz - car.pos.z) - car.yaw), gap = Math.max(4, Math.hypot(tx - car.pos.x, tz - car.pos.z));
     const lock = lerp(0.62, 0.15, clamp(car.speed / 34, 0, 1)), steer = clamp(-Math.atan(2 * car.wheelbase * Math.sin(turn) / gap) / lock, -1, 1);
     // stood still with the road open: a queue is waited for, a parked car or a wall is backed away from and gone round
-    const b = this.block, patient = !b ? 1.6 : b.type === 'traffic' || b.type === 'police' ? 11 : b.type ? 1.1 : 6;
+    const b = this.block, patient = !b ? 1.6 : b.type === 'traffic' || b.type === 'police' ? (b.waiting ? 100 : 14) : b.type ? 1.1 : 6;
     s.stuck = open > 1 && car.speed < 0.6 && !(s.back > 0) ? (s.stuck || 0) + dt : 0;
-    if (s.stuck > patient) { s.stuck = 0; s.back = 2.1; s.round = 7; }
+    // something that is not going to move, with room left in front of it: straight round
+    if (s.stuck > 0.8 && !(s.round > 0) && b?.type && b.speed < 0.3 && this.gap > 2 && !(b.type === 'traffic' && (b.waiting || !(b.held > 4)))
+      && g.fleet.drivers.beside(car, -2.7, 1) && (s.edge?.oneway || !g.fleet.drivers.oncoming(car, 40))) { s.stuck = 0; s.round = 6; }
+    if (s.stuck > patient) { if (this.#behind(car)) { s.stuck = 0; s.back = 2.1; s.round = 7; } else s.stuck = patient - 1; }
     if (s.back > 0) {
       s.back -= dt;
       if (!this.#behind(car)) s.back = 0;

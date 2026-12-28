@@ -3,6 +3,7 @@
 // marquee, a white tech shop, and the small tiled and timbered food shops.
 // Three draws a front: the body, the lit glass and the lettering.
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Kit } from './yardkit.js';
 import { rng } from './util.js';
@@ -151,7 +152,7 @@ export function materials() {
     g.fillStyle = low; g.fillRect(0, 250, 256, 134);
     g.restore();
   }
-  const view = new THREE.CanvasTexture(c);
+  const view = once(new THREE.CanvasTexture(c));
   view.colorSpace = THREE.SRGBColorSpace;
   view.anisotropy = 4;
   return (shared = {
@@ -194,7 +195,7 @@ function lettering(spot) {
   g.fillStyle = '#ffffff';
   g.font = '900 96px "Arial Narrow", Arial, sans-serif'; g.fillText(spot.kind === 'arena' ? 'TONIGHT 7:30' : 'SALE  50% OFF', 512, 356, 900);
   g.font = '700 40px Arial, sans-serif'; g.fillText(spot.kind === 'arena' ? 'DOORS AT SIX  ·  SOLD OUT' : 'THIS WEEKEND ONLY', 512, 440, 900);
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
   return map;

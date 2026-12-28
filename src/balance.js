@@ -51,8 +51,12 @@ export function carry(ped, dt, world) {
       ped.person.move(0);
     } else {
       d.left -= dt;
-      ped.walkTo(ped.pos.x + d.x * 3, ped.pos.z + d.z * 3, 5.6, dt, world);
-      if (d.left <= 0) { ped.dodge = null; ped.stare = 1.2; ped.edge = null; }
+      ped.walkTo(ped.pos.x + d.x * 3, ped.pos.z + d.z * 3, d.speed || 5.6, dt, world);
+      if (d.left <= 0) {
+        ped.dodge = null;
+        // he was crossing: a look after the car, and on his way
+        if (d.on && ped.cross === d.on) ped.hold = 0.5; else { ped.stare = d.speed < 5 ? 0 : 1.2; ped.edge = null; }
+      }
     }
     return true;
   }
@@ -110,24 +114,35 @@ export function pose(ped, dt, player) {
   } else hands(0.14, -0.14, 0.42, 'R');
 }
 
-// whoever is in the path of a car coming at them gets out of it, if they see it
+// whoever is in the path of a car coming at them gets out of it, and whoever is
+// about to step into it stands still till it has gone by
 export function dodge(peds, cars) {
   for (const car of cars) {
     const speed = car.speed;
-    if (speed < 4.5) continue;
-    const vx = car.vel.x, vz = car.vel.y;
+    if (speed < 3) continue;
+    const vx = car.vel.x / speed, vz = car.vel.y / speed, town = car.type === 'traffic' && !car.byPlayer;
+    // a driver already standing on the brake with room to spare frightens nobody
+    const stops = car.braking ? speed * speed / (town ? 8 : 13) + 1.2 : 1e9;
     for (const ped of peds) {
       if (!standing(ped) || ped.dodge || ped.reel || ped.missed === car) continue;
       const rx = ped.pos.x - car.pos.x, rz = ped.pos.z - car.pos.z;
-      const along = (rx * vx + rz * vz) / speed;
-      if (along < 0 || along > speed * 1.1 + car.halfL) continue;
-      const wide = (rx * vz - rz * vx) / speed;
-      if (Math.abs(wide) > car.halfW + 0.7) continue;
-      // not everyone is looking
-      if (ped.drunk || Math.random() < 0.18) { ped.missed = car; continue; }
-      const s = wide >= 0 ? 1 : -1;
-      ped.dodge = { x: vz / speed * s, z: -vx / speed * s, wait: 0.1 + Math.random() * 0.2, left: 0.45 };
-      ped.yaw = Math.atan2(-rx, -rz);
+      if (Math.abs(rx) > 60 || Math.abs(rz) > 60) continue;
+      const along = rx * vx + rz * vz - car.halfL, time = along / speed;
+      if (along < -car.halfL || time > (town ? 1 : 2.1) || along > stops) continue;
+      const wide = rx * vz - rz * vx, near = car.halfW + (town ? 0.45 : 0.85);
+      if (Math.abs(wide) > near) {
+        // clear of it now, but would his own feet take him in front of it
+        const c = ped.cross;
+        if (!c?.go || time < 0) continue;
+        const cx = c.x1 - ped.pos.x, cz = c.z1 - ped.pos.z, l = Math.hypot(cx, cz) || 1, then = wide + (cx * vz - cz * vx) / l * ped.speed * (time + 0.5);
+        if (wide * then < 0 || Math.abs(then) < near) ped.hold = 0.35;
+        continue;
+      }
+      // hardly anybody walks a New York street without looking
+      if (Math.random() < (ped.drunk ? 0.4 : 0.03)) { ped.missed = car; continue; }
+      const s = wide >= 0 ? 1 : -1, leap = time < 1.25;
+      ped.dodge = { x: vz * s, z: -vx * s, wait: leap ? 0.05 + Math.random() * 0.12 : 0.1, left: ((near + 0.5 - Math.abs(wide)) / (leap ? 5.6 : 3.4)) + 0.12, speed: leap ? 5.6 : 3.4, on: ped.cross };
+      if (leap) ped.yaw = Math.atan2(-rx, -rz);
       ped.chat = ped.act = null;
     }
   }

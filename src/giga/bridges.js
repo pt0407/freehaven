@@ -45,6 +45,16 @@ export class Bridges {
   constructor(game) {
     this.game = game; this.squares = new Map(); this.near = []; this.tick = 0;
     this.stone = concrete();
+    this.stone.side = THREE.DoubleSide;
+  }
+
+  // a speck of it, to have its shader made while the game loads
+  samples() {
+    const g = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'mould']) g.setAttribute(name, new THREE.Float32BufferAttribute(new Float32Array(9), 3));
+    const mesh = new THREE.Mesh(g, this.stone);
+    mesh.castShadow = mesh.receiveShadow = true;
+    return [mesh];
   }
 
   addSquare(key, over) {
@@ -170,7 +180,6 @@ export class Bridges {
     const stone = new THREE.BufferGeometry();
     stone.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); stone.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); stone.setAttribute('mould', new THREE.Float32BufferAttribute(C, 3));
     b.meshes = [new THREE.Mesh(road, boroughs.material), new THREE.Mesh(stone, this.stone)];
-    b.meshes[1].material.side = THREE.DoubleSide;
     for (const m of b.meshes) { m.name = 'bridge'; m.receiveShadow = true; m.castShadow = m === b.meshes[1]; m.matrixAutoUpdate = false; m.geometry.computeBoundingSphere(); scene.add(m); }
   }
 

@@ -26,7 +26,6 @@ export class Home {
     this.game = town.game;
     this.paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
     this.steel = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.6 });
-    this.pane = new THREE.MeshStandardMaterial({ color: 0xbfd9e0, roughness: 0.55, transparent: true, opacity: 0.55, depthWrite: false });
     this.room = null;
     this.tweens = [];
   }
@@ -64,7 +63,8 @@ export class Home {
     this.group = g;
     const spot = (kind, x, z, label) => room.spots.push({ kind, x: room.cx + x, z: room.cz + z, label });
     this.#fridge(g, w / 2 - 3.35, d - 0.4);
-    this.#bathroom(g, w);
+    // the bathroom itself is stood by the room (interiors.js); the tray keeps him out from the front
+    room.walls.push(room.cx - w / 2, room.cz + 1.0, room.cx - w / 2 + 0.9, room.cz + 1.0, 2);
     this.#television(g, w / 2 - 3.6, 2.6);
     // the light has to know about these too
     g.updateMatrixWorld(true);
@@ -159,34 +159,6 @@ export class Home {
     this.#tween(open ? 0.55 : 0.4, (k) => { this.hinge.rotation.y = from + (to - from) * ease(k); }, () => { if (open) this.lamp.color.set(0xfff6e0); });
     this.game.sound.burst(0.18, open ? 0.14 : 0.1, open ? 700 : 260, 90);
     if (open) this.lamp.color.set(0xfff6e0);
-  }
-
-  #bathroom(parent, w) {
-    const tile = [], metal = [], left = -w / 2;
-    // the stall in the corner: tray, two tiled walls, a head on an arm
-    box(tile, 1.0, 0.08, 1.05, 0xe8ecee, left + 0.5, 0.04, 0.53);
-    for (let i = 0; i < 5; i++) for (let j = 0; j < 9; j++) box(tile, 0.012, 0.23, 0.2, (i + j) % 2 ? 0xdfe8ea : 0xeef3f4, left + 0.007, 0.2 + j * 0.24, 0.11 + i * 0.21);
-    rod(metal, 0.014, 2.1, 0xc9ccd1, left + 0.07, 1.05, 0.5);
-    box(metal, 0.36, 0.025, 0.025, 0xc9ccd1, left + 0.24, 2.08, 0.5);
-    rod(metal, 0.09, 0.03, 0xc9ccd1, left + 0.42, 2.05, 0.5, 14);
-    // the lavatory
-    rod(tile, 0.19, 0.4, 0xf6f7f8, left + 1.75, 0.2, 0.42, 16);
-    rod(tile, 0.22, 0.04, 0xe3e6e8, left + 1.75, 0.42, 0.42, 16);
-    box(tile, 0.44, 0.42, 0.18, 0xf6f7f8, left + 1.75, 0.62, 0.11);
-    // basin and glass over it
-    rod(tile, 0.09, 0.78, 0xf6f7f8, left + 2.6, 0.39, 0.2, 12);
-    box(tile, 0.56, 0.14, 0.4, 0xf6f7f8, left + 2.6, 0.85, 0.22);
-    box(tile, 0.42, 0.02, 0.26, 0xb9c2c8, left + 2.6, 0.925, 0.24);
-    rod(metal, 0.014, 0.16, 0xc9ccd1, left + 2.6, 0.99, 0.08);
-    box(metal, 0.6, 0.8, 0.02, 0xaed4e6, left + 2.6, 1.55, 0.015);
-    this.#mesh(tile, this.paint, parent);
-    this.#mesh(metal, this.steel, parent);
-    for (const [bw, bd, x, z] of [[0.02, 1.05, left + 1.01, 0.53], [1.0, 0.02, left + 0.5, 1.06]]) {
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(bw, 1.95, bd), this.pane);
-      glass.position.set(x, 1.05, z);
-      parent.add(glass);
-    }
-    this.room.walls.push(this.room.cx + left, this.room.cz + 1.06, this.room.cx + left + 1.01, this.room.cz + 1.06, 2);
   }
 
   #television(parent, x, z) {

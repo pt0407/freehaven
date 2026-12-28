@@ -25,6 +25,7 @@ export class Woods {
         if (k === PALM && (material.transparent || material.alphaTest)) { material.transparent = false; material.depthWrite = true; material.alphaTest = Math.max(0.42, material.alphaTest); material.side = THREE.DoubleSide; }
         const mesh = new THREE.InstancedMesh(o.geometry.clone().applyMatrix4(o.matrixWorld), material, k === PALM ? 50 : EACH);
         mesh.tinted = o.name === 'leaves';
+        if (mesh.tinted) mesh.setColorAt(0, new THREE.Color(1, 1, 1));        // from the start: a tint makes it another shader
         mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true;
         mesh.geometry.computeBoundingBox(); box.union(mesh.geometry.boundingBox);
         scene.add(mesh); parts.push(mesh);

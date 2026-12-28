@@ -16,7 +16,7 @@ const MOST = 700;                // of any one part
 // where the painted crosswalk lies, past the kerb of the street it runs beside
 const inTown = (x, z) => Math.abs(x) < CITY.x && Math.abs(z) < CITY.z;
 const stripes = (x, z) => (inTown(x, z) ? 6.5 : 2.4);
-const behind = (x, z) => (inTown(x, z) ? 11 : 4.8);        // and where a car stops short of it
+export const behind = (x, z) => (inTown(x, z) ? 11 : 4.8);        // and where a car stops short of it
 
 const UP = new THREE.Vector3(0, 1, 0);
 const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
@@ -144,81 +144,99 @@ export class Signals {
   // ---- on foot ----
 
   // what someone on the pavement does at the end of this block: round the
-  // corner, over the street ahead, or over their own
-  plan(edge, dir, side, over = false) {
-    const { nav } = this.game;
+  // corner, over the street ahead, or over their own. `toward` is the street they
+  // are making for, if they are going anywhere
+  plan(edge, dir, side, over = false, toward = null) {
+    const { nav, kerbs } = this.game;
     const j = this.junction(dir > 0 ? edge.b : edge.a);
     const end = nav.point(edge, dir, edge.len);
     const fx = end.fx, fz = end.fz, rx = -fz * side, rz = fx * side;      // ahead, and out toward their pavement
     let ahead = null, near = null, far = null, best = 0.7;
     for (const a of j.arms) {
-      if (a.edge === edge) continue;
+      if (a.edge === edge || a.edge.quick || a.edge.fast) continue;
       const on = a.gx * fx + a.gz * fz, out = a.gx * rx + a.gz * rz;
       if (on > best) { best = on; ahead = a; } else if (Math.abs(on) <= 0.7) { if (out > 0.6) near = a; else if (out < -0.6) far = a; }
     }
-    const set = stripes(j.x, j.z), half = edge.width / 2, jitter = (Math.random() - 0.5) * 2.2;
-    const spot = (along, out) => [j.x + fx * along + rx * out, j.z + fz * along + rz * out];
-    const crossing = (from, to, axis) => ({ x0: from[0], z0: from[1], x1: to[0], z1: to[1], axis, lit: j.lit, go: false });
+    const stop = kerbs.ends(edge, dir, side)[1], mine = kerbs.lateral(edge, dir, stop, side, 0.6);      // where their pavement runs out, and how far out they are by then
+    const set = stripes(j.x, j.z), jitter = (Math.random() - 0.5) * 2.2;
+    // over a road at (x, z), going (dx, dz): from pavement to pavement
+    const over_ = (x, z, dx, dz, most, axis) => {
+      const a = kerbs.ashore(x, z, -dx, -dz, most), b = a && kerbs.ashore(x, z, dx, dz, most);
+      return b ? { x0: a.x, z0: a.z, x1: b.x, z1: b.z, axis, lit: j.lit, go: false } : null;
+    };
     const ways = [];
-    if (near) ways.push([3, { at: edge.len - near.half - 1.7, next: { edge: near.edge, dir: near.dir, s: half + 1.7, side, over: false } }]);
-    if (ahead) {
-      const next = { edge: ahead.edge, dir: ahead.dir, s: 0, side, over: false };
-      if (near?.drive) {
-        const kerb = near.half + 0.8;
-        ways.push([6, {
-          at: edge.len - near.half - 7,
-          cross: crossing(spot(-kerb, half + set + jitter), spot(kerb, ahead.half + set + jitter), this.axisOf(j, fx, fz)),
-          next: { ...next, s: kerb },
-        }]);
-      } else ways.push([6, { at: edge.len, next }]);
+    if (near && kerbs.has(near.edge, near.dir, side)) {
+      // where their line on this pavement meets the one round the corner
+      const from = kerbs.ends(near.edge, near.dir, side)[0], N = kerbs.lateral(near.edge, near.dir, from + 1, side, 0.6), det = fx * near.gz - near.gx * fz;
+      const bx = -near.gz * side * N - rx * mine, bz = near.gx * side * N - rz * mine;
+      const u = Math.abs(det) > 0.4 ? (near.gx * bz - near.gz * bx) / det : N, v = Math.abs(det) > 0.4 ? (fz * bx - fx * bz) / det : mine;
+      ways.push([3, { at: Math.min(edge.len - u, stop), next: { edge: near.edge, dir: near.dir, s: Math.max(v, from), side, over: false } }]);
     }
-    const back = (far ? far.half : 0) + set;
-    if (j.lit && far?.drive && !over && edge.len > back + 4) {
-      ways.push([1.5, {
-        at: edge.len - back - 1,
-        cross: crossing(spot(-back - jitter, half + 0.8), spot(-back - jitter, -half - 0.8), this.axisOf(j, rx, rz)),
-        next: { edge, dir, s: edge.len - back, side: -side, over: true },
-      }]);
+    if (ahead && kerbs.has(ahead.edge, ahead.dir, side)) {
+      const from = kerbs.ends(ahead.edge, ahead.dir, side)[0], next = { edge: ahead.edge, dir: ahead.dir, s: from, side, over: false };
+      if (near?.drive) {
+        // straight over the side street, on its stripes if they are where they should be
+        const lean = Math.max(0.5, near.gx * rx + near.gz * rz), along = fx * near.gx + fz * near.gz;
+        let px = fx - near.gx * along, pz = fz - near.gz * along;
+        const l = Math.hypot(px, pz) || 1; px /= l; pz /= l;
+        let cross = null;
+        for (const out of [mine - 0.9 + set + jitter, mine]) if ((cross = over_(j.x + near.gx * out / lean, j.z + near.gz * out / lean, px, pz, near.half + 14, this.axisOf(j, fx, fz)))) break;
+        if (cross) {
+          ways.push([6, {
+            at: Math.min(stop, edge.len - ((j.x - cross.x0) * fx + (j.z - cross.z0) * fz)), cross,
+            next: { ...next, s: Math.max(from, (cross.x1 - j.x) * ahead.gx + (cross.z1 - j.z) * ahead.gz) },
+          }]);
+        }
+      } else ways.push([6, { at: Math.min(edge.len, stop), next }]);
+    }
+    const back = Math.max(far?.drive ? far.half : 0, near?.drive ? near.half : 0) + set;
+    if (j.lit && far?.drive && !over && edge.len > back + 4 && kerbs.has(edge, dir, -side)) {
+      const cross = over_(j.x - fx * (back + jitter), j.z - fz * (back + jitter), -rx, -rz, edge.width / 2 + 14, this.axisOf(j, rx, rz));
+      if (cross) ways.push([1.5, { at: Math.min(stop, edge.len - back - 1), cross, next: { edge, dir, s: edge.len - back, side: -side, over: true } }]);
     }
     // nowhere else to go: back the way they came, on the same pavement
-    let pick = { at: edge.len, next: { edge, dir: -dir, s: 0, side: -side, over: false } };
-    let roll = Math.random() * ways.reduce((sum, w) => sum + w[0], 0);
-    for (const [weight, way] of ways) if ((roll -= weight) <= 0) { pick = way; break; }
+    const least = Math.min(edge.len, stop);
+    let pick = { at: least, next: { edge, dir: -dir, s: edge.len - least, side: -side, over: false } };
+    const wish = toward && ways.find(([, w]) => (toward === far?.edge ? w.next.over : w.next.edge === toward && !w.next.over));
+    if (wish) pick = wish[1];
+    else {
+      let roll = Math.random() * ways.reduce((sum, w) => sum + w[0], 0);
+      for (const [weight, way] of ways) if ((roll -= weight) <= 0) { pick = way; break; }
+    }
     pick.from = edge;
     pick.dir = dir;
     this.#clear(j, pick, edge, dir, side);
     return pick;
   }
 
-  // the distances above are right where streets meet square on. At a skewed
-  // junction they can fall inside another street, so leave the pavement and come
-  // back to it only where it is clear of every road
+  // where streets meet at a slant the way between two pavements can still lie
+  // over a road. Then it is a crossing, and they wait for it like any other
   #clear(j, pick, edge, dir, side) {
-    const { nav } = this.game, n = pick.next;
-    const on = (e, d, s, sd) => nav.point(e, d, clamp(s, 0, e.len), sd * e.walk);
-    let at = Math.min(pick.at, edge.len), from = on(edge, dir, at, side);
-    for (let i = 0; i < 20 && at > 0 && nav.inRoad(from.x, from.z); i++) from = on(edge, dir, at -= 2, side);
-    let s = n.s, to = on(n.edge, n.dir, s, n.side);
-    for (let i = 0; i < 20 && s < n.edge.len && nav.inRoad(to.x, to.z); i++) to = on(n.edge, n.dir, s += 2, n.side);
-    pick.at = at;
-    pick.next = { ...n, s };
-    const c = pick.cross;
-    // the painted stripes, unless either end of them is out in traffic here
-    if (c && !nav.inRoad(c.x0, c.z0) && !nav.inRoad(c.x1, c.z1)) return;
-    const long = Math.hypot(to.x - from.x, to.z - from.z), steps = Math.ceil(long / 2.5);
-    for (let i = 1; i < steps; i++) {
-      if (!nav.inRoad(from.x + (to.x - from.x) * i / steps, from.z + (to.z - from.z) * i / steps)) continue;
-      pick.cross = { x0: from.x, z0: from.z, x1: to.x, z1: to.z, axis: this.axisOf(j, (to.x - from.x) / long, (to.z - from.z) / long), lit: j.lit, go: false };
+    const { kerbs } = this.game, n = pick.next, c = pick.cross;
+    pick.at = clamp(pick.at, 0, edge.len);
+    n.s = clamp(n.s, 0, n.edge.len);
+    const from = kerbs.walk(edge, dir, pick.at, side, 0.6), to = kerbs.walk(n.edge, n.dir, n.s, n.side, 0.6);
+    if (c) {
+      if (kerbs.crosses(from.x, from.z, c.x0, c.z0)) { c.x0 = from.x; c.z0 = from.z; }
+      if (kerbs.crosses(c.x1, c.z1, to.x, to.z)) { c.x1 = to.x; c.z1 = to.z; }
       return;
     }
-    if (c) delete pick.cross;
+    if (!kerbs.crosses(from.x, from.z, to.x, to.z)) return;
+    const long = Math.hypot(to.x - from.x, to.z - from.z) || 1;
+    pick.cross = { x0: from.x, z0: from.z, x1: to.x, z1: to.z, axis: this.axisOf(j, (to.x - from.x) / long, (to.z - from.z) / long), lit: j.lit, go: false };
+  }
+
+  // over the street right where they are, away from any corner: they look first
+  straight(w) {
+    const { kerbs } = this.game, a = kerbs.walk(w.edge, w.dir, w.s, w.side, -1.2), b = kerbs.walk(w.edge, w.dir, w.s, -w.side, -1.2);
+    return { x0: a.x, z0: a.z, x1: b.x, z1: b.z, axis: 0, lit: false, go: false, next: { side: -w.side } };
   }
 
   // carry someone `step` metres along their pavement
   advance(w, step) {
     if (w.plan && (w.plan.from !== w.edge || w.plan.dir !== w.dir)) w.plan = null;
     w.s += step;
-    if (!w.plan && w.s >= w.edge.len - 45) w.plan = this.plan(w.edge, w.dir, w.side, w.over);
+    if (!w.plan && w.s >= w.edge.len - 45) w.plan = this.plan(w.edge, w.dir, w.side, w.over, w.route?.steps[w.route.leg + 1]?.edge);
     const plan = w.plan;
     if (!plan || w.s < plan.at) return;
     w.plan = null;
@@ -226,7 +244,33 @@ export class Signals {
     else Object.assign(w, plan.next);
   }
 
-  mayGo(cross) { return !cross.lit || this.walk(cross.axis) === 'walk'; }
+  // the light is with them, and they have looked: nobody steps out in front of
+  // a car that is not going to stop
+  mayGo(cross, dt) {
+    if (cross.lit && this.walk(cross.axis) !== 'walk') return false;
+    if ((cross.look = (cross.look || 0) - dt) > 0) return false;
+    cross.look = 0.2 + Math.random() * 0.2;
+    cross.wait = (cross.wait || 0) + 0.3;
+    // after a while at a corner with no lights they trust the drivers to see them
+    return !this.coming(cross, cross.lit ? 1.6 : cross.wait > 7 ? 1.3 : 3.2);
+  }
+
+  // will any car go over this line within so many seconds
+  coming({ x0, z0, x1, z1 }, seconds) {
+    const wx = x1 - x0, wz = z1 - z0;
+    for (const car of this.game.fleet.cars) {
+      if (car.speed < 1.5 || car.type === 'parked') continue;
+      const cx = car.pos.x, cz = car.pos.z;
+      if (Math.abs(cx - x0) > 90 || Math.abs(cz - z0) > 90) continue;
+      // one already slowing for the line will stop at it
+      const t = (car.type === 'traffic' && car.braking ? 0.45 : 1) * seconds + car.halfL / car.speed, dx = car.vel.x * t, dz = car.vel.y * t;
+      const det = dx * wz - dz * wx;
+      if (Math.abs(det) < 1e-4) continue;
+      const u = ((x0 - cx) * wz - (z0 - cz) * wx) / det, v = ((x0 - cx) * dz - (z0 - cz) * dx) / det, wide = 1.6 / Math.hypot(wx, wz);
+      if (u > 0 && u < 1 && v > -wide && v < 1 + wide) return true;
+    }
+    return false;
+  }
 
   // brisk enough to be over before the cars are let go
   hurry(cross, x, z, speed) {
@@ -250,7 +294,7 @@ export class Signals {
     if (!c.go) {
       if (!toward(c.x0, c.z0, speed)) return true;
       w.yaw = Math.atan2(c.x1 - c.x0, c.z1 - c.z0);
-      if (!this.mayGo(c)) return false;
+      if (!this.mayGo(c, dt)) return false;
       c.go = true;
     }
     if (toward(c.x1, c.z1, this.hurry(c, w.x, w.z, speed))) {

@@ -129,13 +129,24 @@ export class Shelf {
   #listen() {
     for (const w of this.workers) w.onmessage = ({ data }) => {
       w.busy--; const key = this.asked.get(data.id); this.asked.delete(data.id);
-      if (data.error) { this.failed++; console.error('forge:', key, data.error); } else { this.made++; const m = data.model; m.slots = [null, null, null]; m.seen = performance.now(); this.models.set(key, m); this.stale = true; }
+      if (data.error) { this.failed++; console.error('forge:', key, data.error); } else { this.made++; const m = data.model; m.slots = [null, null, null]; m.seen = performance.now(); if (this.waiting?.has(key)) { this.models.set(key, m); this.stale = true; } }
+      const orders = this.orders?.get(key); if (orders) { this.orders.delete(key); for (const done of orders) done(data.model || null); }
       this.#feed();
     };
     this.#feed();
   }
   #feed() {
-    for (const w of this.workers) while (w.busy < 2 && this.queue.length) { const [kind, seed, words, key] = this.queue.shift(), id = this.next++; if (this.wanted && !this.wanted(key)) { this.waiting.delete(key); continue; } this.asked.set(id, key); w.busy++; w.postMessage({ id, kind, seed, words }); }
+    for (const w of this.workers) while (w.busy < 2 && this.queue.length) { const [kind, seed, words, key, now] = this.queue.shift(), id = this.next++; if (!now && this.wanted && !this.wanted(key)) { this.waiting.delete(key); continue; } this.asked.set(id, key); w.busy++; w.postMessage({ id, kind, seed, words }); }
+  }
+
+  // one to be used elsewhere, made ahead of all that the street is waiting for
+  fetch(kind, seed, words = '') {
+    const key = Shelf.key(kind, seed, words), had = this.models.get(key);
+    if (had) return Promise.resolve(had);
+    return new Promise((done) => {
+      const list = (this.orders ||= new Map()).get(key); if (list) { list.push(done); return; }
+      this.orders.set(key, [done]); this.queue.unshift([kind, seed, words, key, true]); this.#feed();
+    });
   }
 
   // stands one somewhere. It shows once it is made. `wide` stretches it sideways,
@@ -154,6 +165,9 @@ export class Shelf {
     p.all.delete(t); p.out.delete(t); if (t.in) p.torn = true;
     if (!p.all.size) { this.#part(p); this.patches.delete(p.key); }
   }
+
+  // set down somewhere else: only for what stands on its own, as in the gallery
+  move(t, x, y, z, yaw = t.yaw) { this.#show(t, 3); Object.assign(t, { x, y, z, yaw, matrix: null }); this.stale = true; }
 
   // ---- patches ----
 
@@ -233,7 +247,7 @@ export class Shelf {
   static key(kind, seed, words) { return words ? `${kind}:${seed}:${words}` : `${kind}:${seed}`; }
   // one of each material on a thing of its own, as they are worn by what is knocked loose
   loose() { return (this.plain ||= [hardMaterial(this.set, this.night), leafMaterial(this.set)]); }
-  samples() { return this.loose().map((m) => { const o = new THREE.Mesh(speck(), m); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; return o; }); }
+  samples() { return this.loose().map((m) => { const o = new THREE.Mesh(speck(), m); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; return o; }).map((o, i) => { if (i) o.customDepthMaterial = this.leaf.mesh.customDepthMaterial; return o; }); }
   static geometry(pack) { return geometry(pack); }
 
   // how far each level is good for: by the size of the thing

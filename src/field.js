@@ -8,7 +8,7 @@ import { AIR, SHARED, NOISE_GLSL, set, put } from './shade.js';
 const quad = new THREE.Mesh(new THREE.BufferGeometry()
   .setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)), null);
 quad.frustumCulled = false;
-const flatEye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const flatEye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mid = new THREE.Vector3();
 
 // ---- heights ----
 
@@ -76,81 +76,172 @@ void main() {
   depthTest: false, depthWrite: false,
 });
 
+// What the sun lights is a lamp in its own right. For every spot: how much of the
+// ground about it lies in the sun, and which walls that face it do. Kept beside the
+// other in one picture: on the left that one, as it was, and this on the right.
+const BOUNCE = new THREE.ShaderMaterial({
+  uniforms: { high: { value: null }, reaches: { value: null }, sun: { value: new THREE.Vector3(0, 1, 0) } },
+  vertexShader: 'varying vec2 vAt; void main() { vAt = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `varying vec2 vAt; uniform sampler2D high, reaches; uniform vec3 sun;
+float h(vec2 p) { return texture2D(high, p).r - ${DEEP.toFixed(1)}; }
+void main() {
+  if (vAt.x < 0.5) { gl_FragColor = texture2D(reaches, vec2(vAt.x * 2.0, vAt.y)); return; }
+  vec2 at = vec2(vAt.x * 2.0 - 1.0, vAt.y);
+  float own = h(at), here = texture2D(reaches, at).r, floors = 0.0, share = 0.0, walls = 0.0;
+  vec2 way = vec2(0.0);
+  for (int i = 0; i < 8; i++) {
+    float a = (float(i) + 0.21) * 0.7853982, before = here;
+    vec2 d = vec2(cos(a), sin(a));
+    for (int k = 0; k < 5; k++) {
+      float r = k == 0 ? 5.0 : k == 1 ? 11.0 : k == 2 ? 20.0 : k == 3 ? 34.0 : 56.0, w = k == 0 ? 1.0 : k == 1 ? 1.0 : k == 2 ? 0.8 : k == 3 ? 0.5 : 0.25;
+      vec2 p = at + d * r / ${SPAN.toFixed(1)};
+      float top = h(p), shade = texture2D(reaches, p).r, rise = top - own;
+      if (rise > 3.0) {
+        // a wall: how squarely the sun meets it, how far down it that reaches, how much of the view it is
+        float lit = max(-dot(d, sun.xz), 0.0) * clamp((top - max(before, own)) / rise, 0.0, 1.0) * rise * rise / (rise * rise + r * r * 0.5);
+        walls += lit;
+        way += d * lit;
+        break;
+      }
+      floors += smoothstep(-2.0, 2.6, top - shade) * w;
+      share += w;
+      before = shade;
+    }
+  }
+  gl_FragColor = vec4(way / 3.4, share > 0.0 ? floors / share * sun.y * min(share / 14.0, 1.0) : 0.0, walls / 8.0);
+}`,
+  depthTest: false, depthWrite: false,
+});
+const AGAIN = 8;                        // the strips it is drawn in
+
 export class Heights {
   constructor(game) {
     this.game = game;
     const target = (format) => new THREE.WebGLRenderTarget(PIXELS, PIXELS, { type: THREE.HalfFloatType, format, depthBuffer: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.high = target(THREE.RedFormat);
-    this.sides = [target(THREE.RGBAFormat), target(THREE.RGBAFormat)];
+    this.reaches = target(THREE.RGBAFormat);
+    this.sides = [0, 1].map(() => { const t = target(THREE.RGBAFormat); t.setSize(PIXELS * 2, PIXELS); return t; });
     this.eye = new THREE.OrthographicCamera(-SPAN / 2, SPAN / 2, SPAN / 2, -SPAN / 2, 1, 3000);
     this.eye.up.set(0, 0, 1);
-    this.strip = STRIPS;
+    this.strip = STRIPS + AGAIN;
     this.at = new THREE.Vector3(1e9, 0, 0);
     this.age = 1e9;
     this.base = 0;
+    // what is drawn is lent to it, and stays where it is in the game's own scene
     this.scene = new THREE.Scene();
+    this.scene.matrixWorldAutoUpdate = false;
+    this.scene.overrideMaterial = TALL;
+    this.list = null;
   }
 
-  // everything that is a building or ground, from above
-  #capture(at) {
-    const { renderer, scene, world, boroughs, landmarks, state } = this.game;
-    const cell = SPAN / PIXELS;
+  // Every way a thing can be drawn into the picture of heights, once, so that none
+  // of them is compiled in the middle of a drive. `extra` is a group in the scene.
+  warm(at, extra) {
+    const g = new THREE.PlaneGeometry(0.01, 0.01), kinds = [new THREE.Mesh(g, TALL)], bare = new THREE.BufferGeometry(), white = new THREE.Color(1, 1, 1), m = new THREE.Matrix4();
+    bare.setAttribute('position', g.attributes.position);
+    kinds.push(new THREE.Mesh(bare, TALL));
+    for (const dyed of [false, true]) {
+      const many = new THREE.InstancedMesh(g, TALL, 1), batch = new THREE.BatchedMesh(1, 4, 6, TALL);
+      many.setMatrixAt(0, m);
+      batch.addInstance(batch.addGeometry(g));
+      batch.perObjectFrustumCulled = false;
+      if (dyed) { many.setColorAt(0, white); batch.setColorAt(0, white); }
+      kinds.push(many, batch);
+    }
+    for (const o of kinds) { o.frustumCulled = false; extra.add(o); }
+    this.#begin(at, extra);
+    while (!this.#part(Infinity));
+    extra.remove(...kinds);
+    for (const o of kinds) o.dispose?.();
+    this.age = 1e9;
+  }
+
+  // everything that is a building or ground, from above: what there is to draw
+  #begin(at, extra) {
+    const { scene, world, boroughs, landmarks, state } = this.game;
+    const cell = SPAN / PIXELS, half = SPAN / 2;
     this.at.set(Math.round(at.x / cell) * cell, 0, Math.round(at.z / cell) * cell);
     this.base = world.heightAt(at.x, at.z);
-    TALL.uniforms.base.value = this.base;
     this.eye.position.set(this.at.x, 1500, this.at.z);
     this.eye.lookAt(this.at.x, 0, this.at.z);
-    const keep = new Set([world.group, boroughs?.group, landmarks?.group]);
-    for (const tile of state?.tiles?.values() || []) for (const m of tile.meshes) keep.add(m);
-    const inCity = new Set([world.buildings.group, world.venues?.group]);
-    const hidden = [];
-    const hide = (list, stay) => { for (const o of list) if (o.visible && !stay.has(o)) { o.visible = false; hidden.push(o); } };
-    hide(scene.children, keep);
-    hide(world.group.children, inCity);
-    const was = [renderer.getRenderTarget(), renderer.shadowMap.autoUpdate, renderer.shadowMap.needsUpdate, scene.overrideMaterial, renderer.autoClear];
-    renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false;
-    scene.overrideMaterial = TALL;
-    renderer.setRenderTarget(this.high);
-    renderer.autoClear = true;
-    const back = scene.background, colour = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
-    scene.background = null;
-    renderer.setClearColor(0x000000, 0);
-    renderer.render(scene, this.eye);
-    renderer.setClearColor(colour, alpha);
-    scene.background = back;
-    scene.overrideMaterial = was[3];
-    renderer.autoClear = was[4];
-    renderer.shadowMap.autoUpdate = was[1];
-    renderer.shadowMap.needsUpdate = was[2];
-    renderer.setRenderTarget(was[0]);
-    for (const o of hidden) o.visible = true;
+    this.eye.updateMatrixWorld();
     this.age = 0;
+    this.list = [];
+    const add = (o) => {
+      if (!o.isMesh) return;
+      o.updateWorldMatrix(true, false);
+      const ball = o.geometry.boundingSphere;
+      if (ball && o.frustumCulled && !o.isBatchedMesh && !o.isInstancedMesh) {
+        mid.copy(ball.center).applyMatrix4(o.matrixWorld);
+        const r = ball.radius * o.matrixWorld.getMaxScaleOnAxis() + half;
+        if (Math.abs(mid.x - this.at.x) > r || Math.abs(mid.z - this.at.z) > r) return;
+      }
+      this.list.push(o);
+    };
+    const roots = [world.buildings.group, world.venues?.group, boroughs?.group, landmarks?.group, extra];
+    for (const tile of state?.tiles?.values() || []) roots.push(...tile.meshes);
+    for (const root of roots) if (root?.visible && (root.parent === scene || root.parent?.visible)) root.traverseVisible(add);
+    this.fresh = true;
+  }
+
+  // Draws the next of it, about `most` triangles: all of it at once is a picture as
+  // heavy as the one on the screen, and would be felt every forty metres. True when
+  // there is no more. The highest is kept wherever two overlap, so the order is nothing.
+  #part(most) {
+    const { renderer, scene } = this.game, now = this.scene.children;
+    now.length = 0;
+    while (this.list.length && most > 0) {
+      const o = this.list.pop();
+      let top = o;
+      while (top.parent) top = top.parent;
+      if (top !== scene) continue;          // taken down since
+      now.push(o);
+      const g = o.geometry, n = Math.min(g.drawRange.count, g.index?.count ?? g.attributes.position?.count ?? 0);
+      most -= n / 3 * (o.isInstancedMesh ? o.count : 1) + 2000;
+    }
+    const was = [renderer.getRenderTarget(), renderer.shadowMap.autoUpdate, renderer.shadowMap.needsUpdate, renderer.autoClear];
+    const colour = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+    renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false;
+    TALL.uniforms.base.value = this.base;
+    renderer.setRenderTarget(this.high);
+    renderer.autoClear = this.fresh;
+    this.fresh = false;
+    renderer.setClearColor(0x000000, 0);
+    renderer.render(this.scene, this.eye);
+    renderer.setClearColor(colour, alpha);
+    [, renderer.shadowMap.autoUpdate, renderer.shadowMap.needsUpdate, renderer.autoClear] = was;
+    renderer.setRenderTarget(was[0]);
+    now.length = 0;
+    if (this.list.length) return false;
+    this.list = null;
+    return true;
   }
 
   // one strip a frame; the finished picture then takes the old one's place
   update(dt, at, sun, reach) {
     const { renderer } = this.game;
     this.age += dt;
-    if (this.strip >= STRIPS) {
-      if (Math.hypot(at.x - this.at.x, at.z - this.at.z) > 40 || this.age > 5) this.#capture(at);
+    if (this.strip >= STRIPS + AGAIN) {
+      if (!this.list && (Math.hypot(at.x - this.at.x, at.z - this.at.z) > 40 || this.age > 5)) this.#begin(at);
+      if (this.list && !this.#part(this.ready ? 200000 : Infinity)) return;
       this.strip = 0;
       this.next = { sun: sun.clone(), x: this.at.x - SPAN / 2, z: this.at.z - SPAN / 2, base: this.base };
     }
     const first = !this.ready;
     do {
-      const u = REACHES.uniforms, back = this.sides[1];
+      const second = this.strip >= STRIPS, kind = second ? BOUNCE : REACHES, u = kind.uniforms, onto = second ? this.sides[1] : this.reaches;
       u.high.value = this.high.texture;
       u.sun.value.copy(this.next.sun);
-      u.reach.value = reach * 0.8;
-      const rows = PIXELS / STRIPS;
-      back.scissorTest = true;
-      back.scissor.set(0, this.strip * rows, PIXELS, rows);
-      quad.material = REACHES;
-      pass(renderer, back, quad);
+      if (second) u.reaches.value = this.reaches.texture; else u.reach.value = reach * 0.8;
+      const rows = PIXELS / (second ? AGAIN : STRIPS), n = second ? this.strip - STRIPS : this.strip;
+      onto.scissorTest = true;
+      onto.scissor.set(0, n * rows, onto.width, rows);
+      quad.material = kind;
+      pass(renderer, onto, quad);
       this.strip++;
-    } while (first && this.strip < STRIPS);
-    if (this.strip < STRIPS) return;
+    } while (first && this.strip < STRIPS + AGAIN);
+    if (this.strip < STRIPS + AGAIN) return;
     this.sides.reverse();
     SHARED.shadeMap.value = this.sides[0].texture;
     set(8, this.next.x, this.next.z, 1 / SPAN);
@@ -160,7 +251,7 @@ export class Heights {
   }
 
   // indoors there is none of this
-  off() { put(6, 3, 0); this.ready = false; this.strip = STRIPS; }
+  off() { put(6, 3, 0); this.ready = false; this.strip = STRIPS + AGAIN; this.list = null; }
 }
 
 function pass(renderer, target, mesh) {
@@ -174,6 +265,7 @@ function pass(renderer, target, mesh) {
 
 // ---- lamps ----
 
+export const BRIGHT = 2.5;               // what the street lamps give, over what they look like
 const CLOSE = 224, WIDEST = 1500, SIDE = 512, MOST = 900, CELL = 64;
 
 const SPLAT = new THREE.ShaderMaterial({
@@ -199,6 +291,8 @@ void main() {
   if (k >= 1.0) discard;
   float window = (1.0 - k) * (1.0 - k), high = max(vLamp.x, 0.6);
   float e = window * high * high / (r2 + high * high);
+  // a street lamp is shaped to throw its light along the road, not at its own foot
+  if (vLamp.y > 26.0) e = window * (0.25 * e + 0.75 * pow(high * high / (r2 + high * high), 0.55));
   if (vAim.z > 0.0) {
     float ahead = dot(vOff, vAim.xy), aside = abs(dot(vOff, vec2(-vAim.y, vAim.x)));
     // low beams: bright and wide a few metres on, thinning into the distance
@@ -244,7 +338,7 @@ void main() {
 // what a wet street does with a lamp: a long broken smear, lying on the ground
 // between it and whoever is looking
 const STREAK = new THREE.ShaderMaterial({
-  uniforms: { strength: { value: 0 }, time: { value: 0 } },
+  uniforms: { shGrain: SHARED.shGrain, strength: { value: 0 }, time: { value: 0 } },
   vertexShader: `attribute vec4 place; attribute vec4 tint; attribute vec4 aim; uniform float strength; varying vec2 vAt; varying vec2 vOn; varying vec3 vTint;
 void main() {
   float ground = place.y - aim.w, up = max(cameraPosition.y - ground, 0.3);
@@ -314,6 +408,7 @@ export class Lamps {
     this.far = sprites(SPLAT, 3000);
     this.flares = sprites(FLARE, 1600);
     this.flares.mesh.renderOrder = 12;
+    this.flares.mesh.layers.enable(1);         // and in the puddles
     game.scene.add(this.flares.mesh);
     // the same spots again, smeared on the wet
     this.streaks = new THREE.Mesh(this.flares.mesh.geometry, STREAK);
@@ -358,7 +453,7 @@ export class Lamps {
     this.moving.push([x, y, z, radius, r, g, b, flare, ax, az, spread, high]);
   }
 
-  * #around(x, z, reach) {
+  * around(x, z, reach) {
     for (let i = Math.floor((x - reach) / CELL); i <= Math.floor((x + reach) / CELL); i++) {
       for (let j = Math.floor((z - reach) / CELL); j <= Math.floor((z + reach) / CELL); j++) {
         const list = this.cells.get(`${i}|${j}`);
@@ -377,7 +472,7 @@ export class Lamps {
     this.flares.mesh.visible = level > 0;
     const wet = steady ? AIR[7] : 0;
     this.streaks.visible = level > 0 && wet > 0.05;
-    STREAK.uniforms.strength.value = wet * wet * 1.1;
+    STREAK.uniforms.strength.value = wet * wet * (this.game.look?.ultra ? 0.45 : 1.1);      // (Ultra has real reflections as well)
     FLARE.uniforms.haze.value = steady ? Math.min(1, Math.max(0, AIR[19] * 1700 - 1.2) * 0.12) : 0;
     if (!level) { this.near.n = 0; return; }
     const u = SPLAT.uniforms, k = steady ? night : 0;
@@ -389,7 +484,7 @@ export class Lamps {
     if (again) {
       this.farAt.copy(at); this.age = 0; this.stirred = false; this.base = base; this.lit = k;
       this.far.n = 0;
-      if (k > 0) for (const l of this.#around(at.x, at.z, WIDEST / 2)) if (l.on) write(this.far, l.x, l.y - base, l.z, l.radius, l.r * k, l.g * k, l.b * k, l.aim?.[0], l.aim?.[1], l.aim?.[2]);
+      if (k > 0) for (const l of this.around(at.x, at.z, WIDEST / 2)) if (l.on) { const q = k * (l.radius > 26 ? BRIGHT : 1); write(this.far, l.x, l.y - base, l.z, l.radius, l.r * q, l.g * q, l.b * q, l.aim?.[0], l.aim?.[1], l.aim?.[2]); }
       send(this.far);
       const x0 = at.x - WIDEST / 2, z0 = at.z - WIDEST / 2;
       u.from.value.set(x0, z0); u.over.value = 1 / WIDEST; u.part.value = 0.5;
@@ -405,8 +500,8 @@ export class Lamps {
     this.near.n = this.flares.n = 0;
     if (k > 0) {
       const mx = x0 + CLOSE / 2, mz = z0 + CLOSE / 2;
-      for (const l of this.#around(mx, mz, CLOSE / 2 + 16)) if (l.on) write(this.near, l.x, l.y - this.base, l.z, l.radius, l.r * k, l.g * k, l.b * k, l.aim?.[0], l.aim?.[1], l.aim?.[2]);
-      for (const l of this.#around(at.x, at.z, 420)) {
+      for (const l of this.around(mx, mz, CLOSE / 2 + 16)) if (l.on) { const q = k * (1 - (l.aside || 0)) * (l.radius > 26 ? BRIGHT : 1); write(this.near, l.x, l.y - this.base, l.z, l.radius, l.r * q, l.g * q, l.b * q, l.aim?.[0], l.aim?.[1], l.aim?.[2]); }
+      for (const l of this.around(at.x, at.z, 420)) {
         if (!(l.flare || (wet > 0.05 && l.wide)) || !l.on || (l.x - camera.position.x) * look.x + (l.z - camera.position.z) * look.z < -4) continue;
         write(this.flares, l.x, l.y, l.z, l.flare, l.r * k * 0.5, l.g * k * 0.5, l.b * k * 0.5, 0, 0, 0, l.high, l.wide);
       }

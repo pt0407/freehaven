@@ -67,7 +67,7 @@ export class Frames {
     p.eyeY = null; g.dry = null; this.known.clear();
     // the ground, then what stands on it
     const until = performance.now() + 12000;
-    while (performance.now() < until) { s.update(0.3, p.at); if (s.height(p.at.x, p.at.z) != null && !s.pending.size && !s.ready.length) break; await wait(30); }
+    while (performance.now() < until) { s.update(0.3, p.at, 30); if (s.height(p.at.x, p.at.z) != null && !s.pending.size && !s.ready.length && !s.job && !s.todo.length) break; await wait(30); }
     // set down in the lane of a plain street, part of the way along it, never in the middle of a crossing
     const plain = (e) => e.drive && !e.fast && !e.quick && !e.ramp;
     if (land) { const spot = g.nav.nearest(p.at.x, p.at.z, (e) => plain(e) && e.len > 45 && !/^(US|SR|INTERSTATE|COUNTY)/i.test(e.name || '')) || g.nav.nearest(p.at.x, p.at.z, plain); if (spot) spot.s = Math.min(Math.max(spot.s, Math.min(spot.edge.len / 2, 34)), Math.max(spot.edge.len / 2, spot.edge.len - 34)); if (spot?.edge && Math.hypot(...(({ x, z }) => [x - p.at.x, z - p.at.z])(g.nav.point(spot.edge, 1, spot.s, 0))) < 3500) { const q = g.nav.point(spot.edge, 1, spot.s, p.car ? 2 : spot.edge.width / 2 + 1.4); p.at.x = q.x; p.at.z = q.z; yaw ??= Math.atan2(spot.edge.pts.at(-1)[0] - spot.edge.pts[0][0], spot.edge.pts.at(-1)[1] - spot.edge.pts[0][1]); } }

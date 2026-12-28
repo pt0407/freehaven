@@ -3,7 +3,7 @@
 // so the same clouds are white at noon, pink at dusk and lit from below at night.
 // It also keeps the small picture of itself that everything reflects.
 import * as THREE from 'three';
-import { AIR, SKY_GLSL, NOISE_GLSL } from './shade.js';
+import { AIR, SHARED, SKY_GLSL, NOISE_GLSL } from './shade.js';
 
 const RAD = Math.PI / 180, LATITUDE = 40.7 * RAD, SEASON = 9 * RAD;   // late April
 
@@ -51,7 +51,8 @@ void main() {
   gl_Position.z = gl_Position.w;
 #endif
 }`,
-  fragmentShader: `varying vec3 vWay;
+  fragmentShader: `#define SKY_DOME
+varying vec3 vWay;
 uniform sampler2D clouds;
 uniform vec3 sunTint, lit, dim, ground, moonWay, veil;
 uniform float amount, cover, stars, drift, phase, discs, flash;
@@ -133,14 +134,16 @@ export class Sky {
     this.renderer = renderer;
     this.scene = scene;
     const u = (this.uniforms = {
-      air: { value: AIR }, clouds: { value: null }, sunTint: { value: new THREE.Color() }, lit: { value: new THREE.Color() }, dim: { value: new THREE.Color() },
+      air: { value: AIR }, shGrain: SHARED.shGrain, clouds: { value: null }, sunTint: { value: new THREE.Color() }, lit: { value: new THREE.Color() }, dim: { value: new THREE.Color() },
       ground: { value: new THREE.Color() }, veil: { value: new THREE.Color() }, moonWay: { value: new THREE.Vector3(0, 1, 0) },
       amount: { value: 1 }, cover: { value: 0 }, stars: { value: 0 }, drift: { value: 0 }, phase: { value: 2 }, discs: { value: 1 }, flash: { value: 0 },
     });
-    const make = (extra) => new THREE.ShaderMaterial({ ...DOME, uniforms: { ...u, ...extra }, side: THREE.BackSide, depthWrite: false, fog: false });
+    const make = (extra) => new THREE.ShaderMaterial({ ...DOME, uniforms: { ...u, ...extra }, side: THREE.BackSide, depthWrite: false, fog: false, depthTest: false });
     this.dome = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), make());
     this.dome.frustumCulled = false;
-    this.dome.renderOrder = 500;       // last of the solid things: only where nothing hides it
+    // first, not last: the chip works out for itself what is hidden before it paints
+    // anything, and a last thing drawn over the whole screen spoils that
+    this.dome.renderOrder = -1000;
     this.dome.layers.enable(1);        // and in the puddles
     scene.add(this.dome);
 

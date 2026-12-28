@@ -2,6 +2,7 @@
 // boards, tile, carpet. Each is asked for by name and painted any colour; the
 // pictures arrive a moment later, and till then it is its own average.
 import * as THREE from 'three';
+import { once } from './pace.js';
 
 const AT = '/freehaven/assets/models/forge/cloths/';
 let index = null, astc = false, sharp = 4;
@@ -24,7 +25,7 @@ async function fetchPicture(name, kind) {
     map = new THREE.CompressedTexture(mips, w, h, THREE.RGBA_ASTC_4x4_Format);
     map.minFilter = mips.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     map.magFilter = THREE.LinearFilter;
-    map.onUpdate = () => { map.onUpdate = null; for (const m of map.mipmaps) m.data = null; };
+    once(map);
   } else map = await new THREE.TextureLoader().loadAsync(`${AT}${name}-${kind}.webp`);
   if (srgb) map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;

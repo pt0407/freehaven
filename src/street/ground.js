@@ -1,13 +1,10 @@
 // What a shader can do for the ground at no cost in triangles: five-foot flags
 // with their joints square to the street, each its own shade, gum trodden into
 // them; mottled asphalt; paint worn through where the tyres go.
+// (shade.js has the noise, and puts it into everything that hangs in the haze)
 const NOISE = `
-float grit(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float blotch(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y);
-}`;
+#define grit shHash
+#define blotch shNoise`;
 
 const FLAGS = `
 {

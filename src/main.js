@@ -1,7 +1,13 @@
 // Freehaven on three.js: loading, the loop, and how the parts meet.
-import { pace } from './pace.js';
+import { once, onceAll, pace } from './pace.js';
+import { openPacks, packed } from './packed.js';
+import { Sharpness } from './sharp.js';
+import { onlySeen } from './tree.js';
+import { Accidents } from './accidents.js';
 import { dodge, stagger } from './balance.js';
+import { Kerbside } from './kerbside.js';
 import * as THREE from 'three';
+import './bounds.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import './shade.js';
@@ -9,6 +15,7 @@ import { Sky } from './sky.js';
 import { Lamps } from './field.js';
 import { openSurfaces } from './surfaces.js';
 import { buildRoom } from './interiors.js';
+import { Fitout } from './forge/fitout.js';
 import { World, NIGHT } from './world.js';
 import { Nav } from './nav.js';
 import { Cast, Crowd, Person } from './people.js';
@@ -19,6 +26,7 @@ import { Boarding } from './boarding.js';
 import { Damage, charred } from './damage.js';
 import { Physics } from './physics.js';
 import { Look } from './look.js';
+import { rehearse } from './rehearse.js';
 import { Ultra } from './ultra.js';
 import { Town } from './town.js';
 import { Ops } from './ops.js';
@@ -56,9 +64,11 @@ import { surrender } from './holds.js';
 import { Jobs } from './jobs.js';
 import { Hud } from './hud.js';
 import { StateMap, CITY } from './state.js';
+import { Shadows } from './shadows.js';
 import { Homes } from './homes/index.js';
 import { Woods } from './giga/woods.js';
 import { Places } from './forge/place.js';
+import { Shelf } from './forge/shelf.js';
 import { TIDE } from './giga/surface.js';
 import { Bridges } from './giga/bridges.js';
 import { Viaducts } from './giga/viaducts.js';
@@ -71,6 +81,7 @@ import { Routines } from './routines.js';
 import { Famous } from './famous.js';
 import { settings } from './settings.js';
 import { Signals } from './signals.js';
+import { Kerbs } from './kerbs.js';
 import { Menu } from './menu.js';
 import { boot } from './boot.js';
 import { Rides } from './rides.js';
@@ -80,7 +91,7 @@ const $ = (id) => document.getElementById(id);
 const SAVE = 'freehaven.web';
 
 function textures(renderer) {
-  const loader = new THREE.TextureLoader();
+  const loader = new THREE.TextureLoader(), laid = new Map();
   const set = (t, colour) => {
     if (colour) t.colorSpace = THREE.SRGBColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -88,9 +99,17 @@ function textures(renderer) {
     return t;
   };
   return {
+    // one picture, however many surfaces it is laid on and at whatever size
     tile: (url, metres, colour = true) => {
-      const t = set(loader.load(url), colour);
+      if (!laid.has(url)) {
+        const all = [], first = loader.load(url, () => { for (const t of all) { once(t, true); t.version = 1; } });
+        laid.set(url, { all, first: set(first, colour) });
+      }
+      const { all, first } = laid.get(url), t = first.clone();
+      t.version = 0;                     // not before it is here
       t.repeat.set(1 / metres, 1 / metres);
+      all.push(t);
+      if (first.image) { once(t, true); t.version = 1; }
       return t;
     },
     colour: async (url, flip) => { const t = set(await loader.loadAsync(url), true); t.flipY = flip; return t; },
@@ -138,7 +157,19 @@ class Game {
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     document.body.prepend(renderer.domElement);
-    const scene = (this.scene = new THREE.Scene());
+    // A shader once built is kept. three throws one away with the last thing that
+    // wore it, and builds it again for the next, a second's wait each time.
+    renderer.info.programs.push = function (made) { made.usedTimes++; return Array.prototype.push.call(this, made); };
+    // The system restarts the graphics chip now and then, when another program
+    // hangs it. What was on it is gone, and the page keeps no copies (pace.js),
+    // so the game is saved and loaded again.
+    renderer.domElement.addEventListener('webglcontextlost', () => {
+      renderer.setAnimationLoop(null);
+      if (this.last) this.keep();
+      try { sessionStorage.setItem('freehaven.reset', '1'); } catch { /* private window */ }
+      setTimeout(() => location.reload(), 300);
+    });
+    const scene = (this.scene = onlySeen(new THREE.Scene()));
     this.camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.15, 9000);
     scene.fog = new THREE.Fog(0xb9c8d8, 250, 3800);
 
@@ -149,9 +180,12 @@ class Game {
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.05;
     scene.add(sun, sun.target, new THREE.HemisphereLight(0xcfe0ff, 0x6a5f52, 0.55));
+    this.shadows = new Shadows(this);
+    this.sharp = new Sharpness(renderer);
 
     const ktx = new KTX2Loader().setTranscoderPath('/freehaven/vendor/three/examples/jsm/libs/basis/').detectSupport(renderer);
-    const gltf = new GLTFLoader().setKTX2Loader(ktx);
+    await openPacks(renderer);
+    const gltf = new GLTFLoader().setKTX2Loader(ktx).register(packed);
     const tex = textures(renderer);
     const json = async (url) => (await fetch(url)).json();
 
@@ -169,6 +203,7 @@ class Game {
     await progress('buildings');
     this.world = new World();
     const tree = await gltf.loadAsync('/freehaven/assets/models/trees/ginkgo_tree.glb');
+    onceAll(tree.scene);
     await this.world.build(buildings, streets, tex, tree.scene);
     this.lamps = this.world.lights = new Lamps(this);       // before any street is built that has them
     scene.add(this.world.group);
@@ -178,6 +213,7 @@ class Game {
     this.alley = new Alley(this, lot);
     await progress('state map');
     this.state = new StateMap(scene, this.world, this.nav);
+    this.state.renderer = renderer;
     if (await this.state.load()) {
       // terrain past the city, plus whatever pavement or roadway is built on it
       this.world.outside = (x, z) => {
@@ -215,9 +251,15 @@ class Game {
     this.takedown = new Takedown(this);
     this.capture = new Capture(this);
     this.taxi = new Taxi(this);
+    this.kerbs = this.crowd.kerbs = new Kerbs(this);
     this.signals = this.crowd.signals = new Signals(this);
     this.traffic = new Traffic(this);
     this.fleet.lights = this.traffic;
+    // someone he is holding up leans on the horn
+    this.fleet.onHonk = (car) => {
+      const far = car.pos.distanceTo(this.camera.position);
+      if (far < 60) for (const f of [370, 466]) this.sound.tone(f, 0.12 / (1 + far / 12), 0.45, f);
+    };
     this.bodies = new Bodies(this);
     this.fleet.onRemove = (car) => { this.occupants.clear(car); this.damage.release(car); };
     // a shaken driver climbs out, and anyone with them; some want words
@@ -231,7 +273,9 @@ class Game {
     Object.assign(this.player.items, this.save.items);
     this.arsenal = new Arsenal(this);
     await this.arsenal.load(gltf);
-    for (const map of this.cast.maps) this.renderer.initTexture(map);   // not on first sight
+    // not on first sight
+    for (const map of this.cast.maps) this.renderer.initTexture(map);
+    for (const model of Object.values(this.arsenal.models)) model.traverse((o) => { for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) this.renderer.initTexture(v); });
     this.wheel = new Wheel(this);
     this.guns = new Guns(this);
     this.holdup = new Holdup(this);
@@ -269,6 +313,7 @@ class Game {
     if (this.state.giga) {
       // the country past New York City: its buildings and its trees
       const palm = await gltf.loadAsync('/freehaven/assets/models/trees/palm_date.glb');
+      onceAll(palm.scene);
       this.homes = this.state.homes = new Homes(scene, NIGHT, this.world);
       this.homes.onResize = (recipes) => this.state.remake(recipes);
       this.woods = this.state.woods = new Woods(scene, this.world, renderer, palm.scene);
@@ -276,12 +321,16 @@ class Game {
       this.woods.homes = this.homes;
       this.night = NIGHT;
       this.dressing = this.state.dressing = new Places(this);        // everything in the yards, streets and fields
+      this.boroughs.dressing = this.roadside.dressing = this.dressing;
+      this.dressing.addItems('life', this.life.items);
       this.homes.onMade = () => this.dressing.remake();
       this.bridges = this.state.bridges = new Bridges(this);         // what carries a road over an interstate
       this.viaducts = this.state.viaducts = new Viaducts(this, this.bridges.stone);       // and an interstate through a town
       this.spans = new Spans(this);                                  // and over the rivers of New York
       this.world.bridge = (x, z, y) => this.viaducts.floor(x, z, y) ?? this.bridges.floor(x, z, y) ?? this.spans.floor(x, z, y);
       await Promise.all([this.homes.load(), this.dressing.shelf.ready]);
+      await this.world.refit(this.dressing.shelf, Shelf.geometry);    // hydrants, lamps, baskets and benches of the first blocks
+      Fitout.shelf = this.dressing.shelf;                            // rooms are furnished from the same workers
       const rail = this.world.upper;
       this.world.upper = (x, z, y) => { const a = rail?.(x, z, y), b = this.homes.floor(x, z, y); return a == null ? b : b == null ? a : Math.max(a, b); };
     }
@@ -302,6 +351,8 @@ class Game {
     this.rides = new Rides(this);
     this.tricks = new Tricks(this);
     this.routines = new Routines(this);
+    this.kerbside = new Kerbside(this);
+    this.accidents = new Accidents(this);
     this.famous = new Famous(this);
     // the street is already full when he first sees it
     this.fleet.traffic = this.density.driving;
@@ -321,16 +372,14 @@ class Game {
     // with the sky in place first: without its reflection every shader is a different one
     this.look.update(this.player.at);
     this.look.sky.reflect(0, true);
-    await renderer.compileAsync(scene, this.camera);
     // a room is made of things found nowhere in the street
-    const rooms = ['home', 'diner', 'grocery'].map((type) => buildRoom(type, 1, 9000, 9900));
+    const rooms = ['home', 'diner', 'grocery'].map((type) => buildRoom(type, 1, 9000, 9900, true));
     this.town.home.furnish(rooms[0], true);
-    for (const room of rooms) await renderer.compileAsync(room.group, this.camera, scene);
-    for (const room of rooms) room.dispose();
-    const spare = this.cast.make();
-    spare.root.position.copy(this.player.pos);
-    await this.gore.warm(renderer, scene, this.camera, spare);
-    this.#warm();
+    const spare = this.cast.make(), extra = this.#samples();
+    // and everyone there is, on the street yet or not
+    extra.add(...rooms.map((room) => room.group), ...this.gore.samples(spare), ...Object.values(this.cast.templates).map((t) => t.scene));
+    await rehearse(this, extra, (n, of) => progress(`shaders ${Math.min(n, of)}/${of}`));
+    for (const map of this.cast.maps) renderer.initTexture(map);
     this.last = performance.now();
     renderer.setAnimationLoop(() => this.frame());
     this.#newcomers();
@@ -346,11 +395,10 @@ class Game {
     });
   }
 
-  // draws once, unseen, what would otherwise be compiled and sent to the graphics
-  // chip the first time it is met: that stops the game for up to a second
-  #warm() {
+  // a little of what is not in the scene yet and will be: rehearse.js draws it
+  // while the game loads, or it would hold the picture up when it is first met
+  #samples() {
     const extra = new THREE.Group(), seen = new Set();
-    const ahead = this.camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(6).add(this.camera.position);
     // street furniture knocked loose is drawn another way from furniture standing
     for (const prop of this.world.props) {
       for (const { mesh } of prop.parts) {
@@ -358,7 +406,6 @@ class Game {
         seen.add(mesh);
         const piece = new THREE.Mesh(mesh.geometry, mesh.material);
         piece.castShadow = true;
-        piece.position.copy(ahead);
         extra.add(piece);
       }
     }
@@ -369,12 +416,13 @@ class Game {
       for (const [name, [n, Type]] of Object.entries(own)) if (n) g.setAttribute(name, new THREE.BufferAttribute(new Type(n * 3), n, name !== 'position'));
       return g;
     };
+    // as car bodies are laid out (cargen/shape.js)
+    const shell = () => { const g = bit(0); g.setAttribute('normal', new THREE.BufferAttribute(new Int16Array(12), 4, true)); g.deleteAttribute('uv'); return g; };
     const stand = (geometry, material, cast, depth) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.castShadow = cast;
       mesh.receiveShadow = true;
       if (depth) mesh.customDepthMaterial = depth;
-      mesh.position.copy(ahead);
       extra.add(mesh);
       return mesh;
     };
@@ -384,15 +432,21 @@ class Game {
     stand(bit(0), buildings.glass, false);
     stand(bit(0), new THREE.MeshStandardMaterial({ map: board, roughness: 0.5, emissive: 0xffffff, emissiveMap: board }), false);
     stand(bit(this.boroughs.material.vertexColors ? 3 : 0), this.boroughs.material, false);
-    for (const mesh of [...this.state.samples(), ...this.elevated.samples(), ...(this.dressing?.shelf.samples() || [])]) { mesh.position.copy(ahead); extra.add(mesh); }
-    this.scene.add(extra);
-    const culled = [];
-    this.scene.traverse((o) => { if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; } });
-    this.drawn = 0;                    // a frame with its shadows
-    this.draw();
-    for (const o of culled) o.frustumCulled = true;
-    this.scene.remove(extra);
-    for (const map of this.cast.maps) this.renderer.initTexture(map);
+    for (const mesh of [...this.state.samples(), ...this.elevated.samples(), ...(this.dressing?.shelf.samples() || []),
+      ...(this.bridges?.samples() || []), ...(this.homes?.samples() || [])]) extra.add(mesh);
+    // each cut of paint a car can have, striped or in camouflage
+    for (const finish of ['stock', 'camo']) for (const stripes of [0, 1, 2]) stand(shell(), this.garage.works.paint(0x808080, finish, stripes), false);
+    for (const g of [shell(), new THREE.PlaneGeometry(0.01, 0.01)]) stand(g, charred(new THREE.Color(0x808080)), false);
+    // leaves and mesh fences, many at a time
+    extra.add(new THREE.InstancedMesh(new THREE.PlaneGeometry(0.01, 0.01), new THREE.MeshStandardMaterial({ map: board, alphaTest: 0.5, side: THREE.DoubleSide }), 1));
+    // the road on the ground, and over a bridge, where it is laid out more simply
+    for (const packed of [true, false]) {
+      const road = new THREE.BufferGeometry();
+      for (const [name, n] of [['position', 3], ['normal', 3], ['flat2', 2], ['pave', 2]]) road.setAttribute(name, new THREE.Float32BufferAttribute(new Float32Array(n * 3), n));
+      if (packed) road.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(12), 4, true));
+      stand(road, this.boroughs.material, false);
+    }
+    return extra;
   }
 
   resize() {
@@ -467,12 +521,7 @@ class Game {
     this.look.resize();
     sun.castShadow = v.shadows !== 'off';
     const size = { off: 512, low: 1024, medium: 2048, high: 4096 }[v.shadows];
-    if (sun.shadow.mapSize.x !== size) {
-      sun.shadow.mapSize.set(size, size);
-      sun.shadow.map?.dispose();
-      sun.shadow.map = null;
-      this.renderer.shadowMap.needsUpdate = true;
-    }
+    this.shadows.size(size);
     const reach = 55 * v.shadowRange;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach });
     sun.shadow.camera.updateProjectionMatrix();
@@ -727,16 +776,16 @@ class Game {
   // ---- violence ----
 
   // the car he is driving has hit someone
-  struck(ped, killed) {
+  struck(ped, killed, speed = 0) {
     if (ped.hostile || (this.police.quiet && !killed)) return;
     this.police.quiet = 2;
-    this.police.offence(ped.cop ? (killed ? 'copkill' : 'cop') : killed ? 'manslaughter' : 'hitrun', { victim: ped });
+    this.accidents.struck(ped, killed, speed);
   }
 
   // he walked or drove into someone without flooring them
   bumped(ped, speed, driving = false) {
     if (speed > 3 || driving) this.sound.sample(this.sound.thud, Math.min(0.6, 0.2 + speed * 0.06), 1.2);
-    if (ped.cop) { if (speed > 3.5 || driving) this.police.offence('cop', { victim: ped }); return; }
+    if (ped.cop) { if (speed > 3.5 || driving) this.accidents.jostled(ped, speed, driving); return; }
     if (ped.brain || ped.ragdoll) return;
     ped.yaw = Math.atan2(this.player.pos.x - ped.pos.x, this.player.pos.z - ped.pos.z);
     ped.stare = 1.8;
@@ -811,6 +860,7 @@ class Game {
         car.vel.multiplyScalar(heavy);
         if (car === this.player.car) this.player.shake = Math.max(this.player.shake, 0.25);
         this.fx.dust?.(x, y + 0.4, z);
+        if (kind[0] === 'h' && kind.startsWith('hire') || kind === 'skateboard') this.rides.lost(x, z);
         this.sound.sample(this.sound.thud, 0.8, kind.includes('fence') || kind === 'picket' ? 1.3 : 0.9);
       }
       for (const prop of this.propsAt(car.pos.x, car.pos.z)) {
@@ -985,13 +1035,15 @@ class Game {
       if (share > 0.35) { other.vy = 7 * share / other.spec.mass; other.pos.y += 0.12; other.shove(dx / len * 14 * share, dz / len * 14 * share, -dz / len, dx / len); }
       if (other.type === 'traffic') other.type = 'loose';
       other.byPlayer ||= car.byPlayer || driven;
+      if (car.blame) other.blame = car.blame;
       this.harm(other, 440 * share);
       const next = this.burning.find((b) => b.car === other);
       if (next) next.left = Math.min(next.left, 0.5 + Math.random() * 1.4);
     }
     this.crowd.scare(at, 50);
-    // only what he set off is laid at his door
-    if (car.byPlayer || driven) this.police.offence('explosion', { at });
+    // only what he set off is laid at his door: not a car he once brushed, nor
+    // his own burning after a crash
+    if (!driven && this.fleet.time - (car.blame ?? -99) < 25) this.police.offence('explosion', { at });
     this.jobs.wrecked();
   }
 
@@ -1008,6 +1060,34 @@ class Game {
     body.pos.z = this.dry.z;
     if (p.car) body.vel.multiplyScalar(-0.25);
     else body.vel.set(0, 0, 0);
+  }
+
+  // everyone a driver has to look out for, and where those crossing will be next
+  afoot() {
+    const p = this.player, list = (this.people ||= []), pool = (this.soon ||= []);
+    let n = 0;
+    list.length = 0;
+    const next = (c, x, y, z, speed) => {
+      const dx = c.x1 - x, dz = c.z1 - z, l = Math.hypot(dx, dz);
+      if (l < 1) return;
+      for (const t of [0.7, 1.5]) {
+        const o = (pool[n++] ||= { soon: true }), d = Math.min(l, speed * t);
+        o.x = x + dx / l * d; o.y = y; o.z = z + dz / l * d;
+        list.push(o);
+      }
+    };
+    for (const q of this.crowd.peds) {
+      if (!q.alive) continue;
+      list.push(q.pos);
+      if (q.cross?.go && !(q.hold > 0)) next(q.cross, q.pos.x, q.pos.y, q.pos.z, q.speed);
+    }
+    for (const w of this.density.walkers) {
+      if (!w.cross?.go) continue;
+      list.push(w);
+      next(w.cross, w.x, w.y, w.z, w.speed);
+    }
+    if (!p.car && !p.riding) list.push(p.pos);
+    return list;
   }
 
   // cars running into people: a nudge shoves, a knock puts them down, speed breaks them
@@ -1073,7 +1153,7 @@ class Game {
         this.sound.sample(this.sound.thud, 0.9);
         if (car === p.car) {
           car.vel.multiplyScalar(0.93);
-          if (his) this.struck(ped, killed);
+          if (his) this.struck(ped, killed, speed);
         }
       }
       if (!p.car && !p.riding && !p.dead && !this.boarding.busy) {
@@ -1165,7 +1245,7 @@ class Game {
     this.capture.frame(this.camera);
     this.fx.scale(innerHeight * this.ratio, this.camera.fov);
     this.look.hour(this.clock.hour);
-    this.weather.update(dt, this.camera, !town.room || town.room.open);
+    this.weather.update(dt, this.camera, !town.room || !!town.room.open);
     this.phone.update(dt);
     if (town.room && !town.room.open) this.look.indoors();      // a shift at the garage is out in the open
     this.look.update(p.at);
@@ -1183,6 +1263,7 @@ class Game {
     const real = (now - this.last) / 1000;
     this.last = now;
     this.fps += ((1 / Math.max(0.001, real)) - this.fps) * 0.05;
+    this.sharp.frame(real * 1000);
     // the wheel slows the world, and a heavy blow stops it for an instant
     const rate = this.wheel.open ? 0.22 : this.hitstop > 0 ? 0.15 : 1;
     this.hitstop = Math.max(0, (this.hitstop || 0) - real);
@@ -1196,15 +1277,15 @@ class Game {
       this.player.camera(Math.min(0.05, real), this.camera);
     }
     pace.end();
+    this.sharp.begin();
     this.draw(Math.min(0.05, real));
+    this.sharp.end();
   }
 
   // one picture, through the Ultra passes when they are on; the counts cover all of them
   draw(dt = 1 / 60) {
-    // a shadow a frame old cannot be seen; drawing them is much of the work
-    const shadows = this.renderer.shadowMap, every = this.look.ultra || settings.values.shadows === 'high';
-    shadows.autoUpdate = every;
-    if (!every && (this.drawn = (this.drawn || 0) + 1) % 2 === 1) shadows.needsUpdate = true;
+    // (what stands still in them is kept: shadows.js)
+    this.renderer.shadowMap.autoUpdate = true;
     this.renderer.info.autoReset = false;
     this.renderer.info.reset();
     this.look.render(dt);
@@ -1245,8 +1326,7 @@ class Game {
     this.bodies.update(dt);
     this.alley.update(dt);
     this.backlot.update(dt);
-    const walkers = this.crowd.peds.filter((q) => q.alive).map((q) => q.pos);
-    if (!p.car && !p.riding) walkers.push(p.pos);
+    const walkers = this.afoot();
     const drive = this.tricks.steer(dt, p.dead || this.boarding.busy || this.trip.on ? null : { throttle: y, steer: x, hand: k('Space') });
     if (this.town.room) { this.indoors(dt, input); return; }
     this.props(dt);
@@ -1270,6 +1350,8 @@ class Game {
     this.runOver(dt);
     this.crowd.update(dt, p.at, this.camera);
     this.density.update(dt);
+    this.kerbside.update(dt);
+    this.accidents.update(dt);
     this.rides.update(dt, this.density.busy);
     this.police.update(dt);
     this.capture.update(dt);
@@ -1329,14 +1411,9 @@ class Game {
     if (this.slow > 0.7) {
       this.slow = 0;
       $('fps').textContent = `${Math.round(this.fps)} fps  ${this.renderer.info.render.calls} draws  ${(this.renderer.info.render.triangles / 1e6).toFixed(2)}M tris`;
-      // keep it smooth: give up sharpness before frames
-      // Ultra aims for 60 frames a second, normal for 120 where the screen allows
-      const cap = settings.values.fps || 1000;
-      const low = Math.min(this.look.ultra ? 50 : 56, cap * 0.9), high = Math.min(this.look.ultra ? 58 : 60, cap - 2), most = Math.min(devicePixelRatio, settings.values.resolution);
-      this.smooth = this.fps > high - 1 ? (this.smooth || 0) + 1 : 0;
-      const want = this.fps < low ? 0.75 : this.smooth >= 5 ? most : this.ratio;
-      if (!settings.values.dynamic) this.smooth = 0;
-      const ratio = settings.values.dynamic ? clamp(this.ratio + clamp(want - this.ratio, -0.12, 0.05), Math.min(0.75, most), most) : most;
+      // keep it smooth: give up sharpness before frames, where that is what costs them (sharp.js)
+      const most = Math.min(devicePixelRatio, settings.values.resolution);
+      const ratio = settings.values.dynamic ? this.sharp.want(this.ratio, most, 0.7, settings.values.fps) : most;
       if (Math.abs(ratio - this.ratio) > 0.01) { this.ratio = ratio; this.renderer.setPixelRatio(ratio); this.look.resize(); }
     }
     this.sound.drive(p.car?.revs ? p.car.revs * 38 : p.car?.speed || 0, p.car?.revs || p.car?.throttle || 0, !!p.car, p.car?.feel.note);

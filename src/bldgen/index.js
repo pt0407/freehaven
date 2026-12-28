@@ -5,7 +5,7 @@ import { settings } from '../settings.js';
 import * as THREE from 'three';
 import { at, frame } from './soup.js';
 import { make, Works } from './make.js';
-import { pace, settled } from '../pace.js';
+import { once, pace, settled } from '../pace.js';
 import { spec, storeys, bays, front, roofOf } from './layout.js';
 import { STOOP_REACH } from './facade.js';
 import { solidMaterial, glassMaterial, farMaterial, MASK, ORIGIN } from './materials.js';
@@ -30,12 +30,13 @@ const within = (poly, x, z) => {
 
 export class Buildings {
   // the world must already know every polygon (`world.blocks`). With
-  // `planOnly` it just works out what stands there, for someone else to draw.
+  // `planOnly` it just works out what stands there, for someone else to draw,
+  // a building at a time: run `work` to its end, which gives the plans.
   constructor(world, records, places, night, planOnly = false) {
     this.world = world;
     if (planOnly) {
       this.shops = [];
-      this.plans = this.#plan(records, places);
+      this.work = this.#plan(records, places);
       return;
     }
     this.night = night;
@@ -46,7 +47,8 @@ export class Buildings {
     this.glass = glassMaterial(night);
     this.far = farMaterial(night, this.mask);
     this.shops = [];             // every real business with a front, where it is
-    this.plans = this.#plan(records, places);
+    const work = this.#plan(records, places);
+    for (let step; !this.plans;) if ((step = work.next()).done) this.plans = step.value;
     this.cells = new Map();
     for (const plan of this.plans) {
       if (!this.cells.has(plan.cell)) {
@@ -62,9 +64,10 @@ export class Buildings {
 
   // ---- what stands where ----
 
-  #plan(records, places) {
-    const { world } = this;
-    const plans = records.map((b, id) => {
+  *#plan(records, places) {
+    const { world } = this, plans = [];
+    for (const [id, b] of records.entries()) {
+      yield;
       let area = 0, x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
       const poly = b.polygon;
       for (let i = 0; i < poly.length; i++) {
@@ -91,14 +94,15 @@ export class Buildings {
         });
       }
       const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
-      return {
+      plans.push({
         id, b, walls, x: cx, z: cz, box: { x0, x1, z0, z1 },
         cell: Math.floor((cx + ORIGIN) / CELL) * MASK + Math.floor((cz + ORIGIN) / CELL),
         inside: (x, z) => within(poly, x, z),
-      };
-    });
+      });
+    }
+    yield;
     this.#tenants(plans, places);
-    for (const plan of plans) this.#finish(plan);
+    for (const plan of plans) { yield; this.#finish(plan); }
     return plans;
   }
 
@@ -276,7 +280,7 @@ export class Buildings {
     if (made.solid.index.length) add(geometryOf(made.solid), this.material, true);
     if (made.glass.index.length) add(geometryOf(made.glass), this.glass, false);
     if (made.signs) {
-      const map = new THREE.Texture(made.signs.sheet);
+      const map = once(new THREE.Texture(made.signs.sheet));
       map.colorSpace = THREE.SRGBColorSpace;
       map.anisotropy = 8;
       map.flipY = false;

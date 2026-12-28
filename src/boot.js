@@ -12,7 +12,7 @@ const STEPS = {
   cars: [0.56, 'Tuning up the cars', 0.74],
   city: [0.74, 'Opening for business'],
   'streets round you': [0.82, 'Furnishing your block'],
-  shaders: [0.9, 'Warming up the graphics'],
+  shaders: [0.84, 'Warming up the graphics', 1],
   done: [1, 'Ready'],
 };
 
@@ -30,6 +30,8 @@ export function boot() {
   let tip = Math.floor(Math.random() * TIPS.length);
   const next = () => ($('tip').textContent = TIPS[tip++ % TIPS.length]);
   next();
+  // see main.js, webglcontextlost
+  try { if (sessionStorage.getItem('freehaven.reset')) { sessionStorage.removeItem('freehaven.reset'); $('tip').textContent = 'Your computer restarted its graphics, so the game is loading again. Money and progress are saved.'; } } catch { /* private window */ }
   const timer = setInterval(next, 6000);
   const show = (part, words) => {
     $('fill').style.transform = `scaleX(${part})`;
@@ -39,7 +41,7 @@ export function boot() {
   return {
     // resolves once the screen has had a chance to draw it
     step(name) {
-      const [key, count] = /^(people|cars) (\S+)/.exec(name)?.slice(1) || [name];
+      const [key, count] = /^(people|cars|shaders) (\S+)/.exec(name)?.slice(1) || [name];
       const [from, words, to] = STEPS[key] || [0, name];
       const [n, of] = count ? count.split('/').map(Number) : [0, 1];
       // there are more faces than the dozen counted on, so their number is not shown

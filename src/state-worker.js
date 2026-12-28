@@ -250,13 +250,41 @@ const way = async ({ from, to, yaw }) => {
   return route;
 };
 
+// what the page would otherwise stop to work out: which way the ground faces at
+// each of its points, and how big each piece of building is
+function facing(p, grid) {
+  const out = new Float32Array(p.length);
+  const face = (a, b, c) => {
+    const ux = p[c] - p[b], uy = p[c + 1] - p[b + 1], uz = p[c + 2] - p[b + 2], vx = p[a] - p[b], vy = p[a + 1] - p[b + 1], vz = p[a + 2] - p[b + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    for (const k of [a, b, c]) { out[k] += x; out[k + 1] += y; out[k + 2] += z; }
+  };
+  for (let j = 0; j < grid - 1; j++) for (let i = 0; i < grid - 1; i++) {
+    const a = (j * grid + i) * 3, d = a + grid * 3;
+    face(a, d, a + 3); face(a + 3, d, d + 3);
+  }
+  for (let k = 0; k < out.length; k += 3) { const l = Math.hypot(out[k], out[k + 1], out[k + 2]) || 1; out[k] /= l; out[k + 1] /= l; out[k + 2] /= l; }
+  return out;
+}
+function bounds({ position: p }) {
+  const b = new Float32Array([1e9, 1e9, 1e9, -1e9, -1e9, -1e9, 0]);
+  for (let k = 0; k < p.length; k++) { const a = k % 3; if (p[k] < b[a]) b[a] = p[k]; if (p[k] > b[a + 3]) b[a + 3] = p[k]; }
+  const x = (b[0] + b[3]) / 2, y = (b[1] + b[4]) / 2, z = (b[2] + b[5]) / 2;
+  let r = 0;
+  for (let k = 0; k < p.length; k += 3) r = Math.max(r, (p[k] - x) ** 2 + (p[k + 1] - y) ** 2 + (p[k + 2] - z) ** 2);
+  b[6] = Math.sqrt(r);
+  return b;
+}
+
 self.onmessage = async ({ data }) => {
   if (data.recipes) { giga.recipes(data.recipes); return; }
   if (data.way) { way(data).then((route) => self.postMessage({ way: data.way, route }, route ? [route.line.buffer] : []), (error) => { console.warn(error); self.postMessage({ way: data.way, route: null }); }); return; }
   try {
     if (data.giga) await giga.ready();
     const out = data.giga && !data.real ? await giga.tile(data, tile) : await tile(data);
-    const move = [out.heights.buffer, out.position.buffer, out.uv.buffer, out.image.buffer, out.water.buffer];
+    out.normal = facing(out.position, out.grid);
+    for (const s of [...out.full, ...(out.far || [])]) if (s) s.bounds = bounds(s);
+    const move = [out.heights.buffer, out.position.buffer, out.normal.buffer, out.uv.buffer, out.image.buffer, out.water.buffer];
     if (out.bitmap) move.push(out.bitmap);
     for (const s of [...out.full, ...(out.far || [])]) if (s) for (const list of Object.values(s)) move.push(list.buffer);
     for (const r of out.records || []) move.push(r.buffer);

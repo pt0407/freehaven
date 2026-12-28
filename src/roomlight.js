@@ -5,7 +5,7 @@
 // into one small picture that every material reads (shade.js). It takes some
 // tens of milliseconds, once, behind the fade.
 import * as THREE from 'three';
-import { AIR, SHARED, set } from './shade.js';
+import { AIR, SHARED, UNPACK_GLSL, set } from './shade.js';
 
 const RAYS = 72, LAMP = 21, FAR = 14;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -76,6 +76,14 @@ class Blocks {
   }
 }
 
+const FLAT = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const UNPACK = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: { map: { value: null } }, depthTest: false, depthWrite: false,
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D map; varying vec2 vUv; ${UNPACK_GLSL} void main() { gl_FragColor = vec4(unpacked(texture2D(map, vUv).rgb), 1.0); }`,
+}));
+UNPACK.frustumCulled = false;
+
 export class RoomLight {
   constructor(game) {
     this.game = game;
@@ -99,11 +107,49 @@ export class RoomLight {
     const him = player.person?.root, was = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate;
     if (him) him.visible = false;
     renderer.shadowMap.autoUpdate = false;
-    renderer.setRenderTarget(this.street);
-    renderer.render(scene, eye);
+    this.#take(eye, 1024, 512, this.street);
     renderer.setRenderTarget(was);
     renderer.shadowMap.autoUpdate = auto;
     if (him) him.visible = true;
+  }
+
+  // What `eye` sees, in full range, into `target`. It is drawn on the screen, in a
+  // corner nobody sees before the next picture goes over it, because there every
+  // shader is ready: for another kind of picture each would be built again (shade.js).
+  // Ultra draws all its pictures the other way, so there it is the other way round.
+  #take(eye, w, h, target, face = 0) {
+    const { renderer, scene, look } = this.game;
+    if (look.ultra) {
+      const tone = renderer.toneMapping;
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.setRenderTarget(target, face);
+      renderer.render(scene, eye);
+      renderer.toneMapping = tone;
+      return;
+    }
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), view = renderer.getViewport(new THREE.Vector4()), exposure = renderer.toneMappingExposure;
+    w = Math.min(w, size.x); h = Math.min(h, size.y);
+    this.grabs ||= new Map();
+    const key = `${w} ${h}`;
+    if (!this.grabs.has(key)) {
+      const t = new THREE.FramebufferTexture(w, h);
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      this.grabs.set(key, t);
+    }
+    const grab = this.grabs.get(key);
+    renderer.setRenderTarget(null);
+    renderer.setViewport(0, 0, w / ratio, h / ratio);
+    renderer.toneMappingExposure = -1;
+    renderer.render(scene, eye);
+    renderer.toneMappingExposure = exposure;
+    renderer.setViewport(view);
+    renderer.copyFramebufferToTexture(grab);
+    UNPACK.material.uniforms.map.value = grab;
+    const auto = renderer.shadowMap.autoUpdate, needs = renderer.shadowMap.needsUpdate;
+    renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false;
+    renderer.setRenderTarget(target, face);
+    renderer.render(UNPACK, FLAT);
+    Object.assign(renderer.shadowMap, { autoUpdate: auto, needsUpdate: needs });
   }
 
   enter(room, door = null) {
@@ -389,23 +435,39 @@ export class RoomLight {
     this.reflect();
   }
 
+  // both kinds of picture once, while the game loads, for the shaders they need themselves
+  warm(at) {
+    const { renderer } = this.game, auto = renderer.shadowMap.autoUpdate;
+    this.outside({ x: at.x, z: at.z, nx: 0, nz: 1 }, 0);
+    renderer.shadowMap.autoUpdate = false;
+    this.eye.updateMatrixWorld();
+    this.#take(this.eye.children[0], 128, 128, this.cube, 0);
+    renderer.setRenderTarget(null);
+    renderer.shadowMap.autoUpdate = auto;
+    this.pmrem ||= new THREE.PMREMGenerator(renderer);
+    this.cube.texture.needsPMREMUpdate = true;
+    this.env = this.pmrem.fromCubemap(this.cube.texture, this.env);
+  }
+
   // what polished things see: the room itself, from the middle of it
   reflect() {
     const { renderer, scene } = this.game, { room } = this;
     this.pmrem ||= new THREE.PMREMGenerator(renderer);
     this.eye.position.set(AIR[48], AIR[49], AIR[50]);
-    const tone = renderer.toneMapping, auto = renderer.shadowMap.autoUpdate, him = this.game.player.person?.root;
-    renderer.toneMapping = THREE.NoToneMapping;
+    const was = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate, him = this.game.player.person?.root;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     if (him) him.visible = false;
     // the lamps are far brighter than the picture shows them
     room.glow?.color.multiplyScalar(4);
-    this.eye.update(renderer, scene);
+    this.eye.updateMatrixWorld();
+    if (this.eye.coordinateSystem !== renderer.coordinateSystem) { this.eye.coordinateSystem = renderer.coordinateSystem; this.eye.updateCoordinateSystem(); }
+    for (const [face, eye] of this.eye.children.entries()) { this.#take(eye, 128, 128, this.cube, face); renderer.shadowMap.needsUpdate = false; }
+    renderer.setRenderTarget(was);
+    this.cube.texture.needsPMREMUpdate = true;
     room.glow?.color.multiplyScalar(0.25);
     this.env = this.pmrem.fromCubemap(this.cube.texture, this.env);
     if (him) him.visible = true;
-    renderer.toneMapping = tone;
     renderer.shadowMap.autoUpdate = auto;
     scene.environment = this.env.texture;
   }

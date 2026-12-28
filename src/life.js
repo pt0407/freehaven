@@ -2,7 +2,6 @@
 // their cones, a guard on a door, people sitting on benches, medics who go to
 // whoever is down, and officers on foot who join in when the player is wanted.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pick } from './util.js';
 import { reach } from './ragdoll.js';
 
@@ -20,7 +19,7 @@ export class Life {
     this.slots = [];
     this.clock = 0;
     this.seats = new Map();        // bench -> who is on it
-    this.pieces = new Map();
+    this.items = [];
     const { story, pickups, world } = game;
     // facing the road from a spot on the pavement
     const stand = (place, along, out) => {
@@ -33,7 +32,7 @@ export class Life {
     };
     for (const c of pickups.counters) {
       this.slot(VENDOR[c.name], behind(c.place, c.along, c.cart ? -1.6 : -1.35), COUNTER_CLIPS);
-      if (c.name === 'HOT DOG CART') { this.#cart(stand(c.place, c.along, -0.8)); this.#build(); }
+      if (c.name === 'HOT DOG CART') { this.#cart(stand(c.place, c.along, -0.8)); }
     }
     if (places.tower) this.slot('security_male_01', behind('tower', 4, -1.4), ['waiting', 'look_around', 'loaf']);
     for (const [place, near] of CREWS) {
@@ -47,7 +46,6 @@ export class Life {
       if (along === undefined) continue;
       for (const [name, step, clips] of WORKERS) this.slot(name, stand(place, along + step, 0.7), clips);
       this.#cones(stand, place, along);
-      this.#build();
     }
   }
 
@@ -55,50 +53,15 @@ export class Life {
     this.slots.push({ name, at, clips, ped: null, ready: true, first: true });
   }
 
-  // one more piece of a prop; pieces of a colour are drawn together by #build
-  #mesh(geometry, color, x, y, z, yaw = 0, extra = {}) {
-    const key = `${color}|${JSON.stringify(extra)}`;
-    if (!this.pieces.has(key)) this.pieces.set(key, { color, extra, list: [] });
-    this.pieces.get(key).list.push(geometry.clone().rotateY(yaw).translate(x, this.game.world.heightAt(x, z) + y, z));
-  }
-
-  #build() {
-    for (const { color, extra, list } of this.pieces.values()) {
-      const mesh = new THREE.Mesh(mergeGeometries(list), new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...extra }));
-      mesh.castShadow = true;
-      this.game.scene.add(mesh);
-      for (const g of list) g.dispose();
-    }
-    this.pieces.clear();
-  }
+  // what they stand among, handed to the street once there is one (main.js)
+  #item(kind, at, o = {}) { this.items.push({ kind, x: at.x, y: this.game.world.floorAt(at.x, at.z), z: at.z, yaw: Math.atan2(at.fx, at.fz), ...o }); }
 
   #cones(stand, place, along) {
-    const cone = new THREE.ConeGeometry(0.14, 0.62, 12), foot = new THREE.BoxGeometry(0.34, 0.04, 0.34), band = new THREE.CylinderGeometry(0.064, 0.085, 0.1, 12);
-    for (let k = -3; k <= 3; k += 1.5) {
-      const at = stand(place, along + k, 1.8);
-      this.#mesh(cone, 0xe8581c, at.x, 0.34, at.z);
-      this.#mesh(foot, 0x1b1b1d, at.x, 0.02, at.z);
-      this.#mesh(band, 0xf1f1ee, at.x, 0.38, at.z);
-    }
-    for (const end of [-3.7, 3.7]) {
-      const at = stand(place, along + end, 0.8);
-      const yaw = Math.atan2(at.fx, at.fz);
-      this.#mesh(new THREE.BoxGeometry(1.5, 0.22, 0.07), 0xe8581c, at.x, 0.95, at.z, yaw);
-      this.#mesh(new THREE.BoxGeometry(1.5, 0.22, 0.07), 0xf1f1ee, at.x, 0.66, at.z, yaw);
-      this.#mesh(new THREE.BoxGeometry(0.06, 1.05, 0.5), 0x2a2a2c, at.x, 0.53, at.z, yaw);
-    }
+    for (let k = -3; k <= 3; k += 1.5) this.#item('cone', stand(place, along + k, 1.8), { words: 'one', few: 1 });
+    for (const end of [-3.7, 3.7]) this.#item('barricade', stand(place, along + end, 0.8), { few: 2 });
   }
 
-  #cart(at) {
-    const yaw = Math.atan2(at.fx, at.fz) + Math.PI / 2;
-    this.#mesh(new THREE.BoxGeometry(1.35, 0.62, 0.65), 0xb9bec4, at.x, 0.66, at.z, yaw, { metalness: 0.85, roughness: 0.32 });
-    this.#mesh(new THREE.BoxGeometry(1.42, 0.05, 0.72), 0x7d838a, at.x, 0.99, at.z, yaw, { metalness: 0.9, roughness: 0.3 });
-    const wheel = new THREE.CylinderGeometry(0.24, 0.24, 0.07, 18).rotateX(Math.PI / 2);
-    for (const side of [-0.45, 0.45]) this.#mesh(wheel, 0x1a1a1c, at.x + Math.cos(yaw) * side + Math.sin(yaw) * 0.36, 0.24, at.z - Math.sin(yaw) * side + Math.cos(yaw) * 0.36, yaw);
-    this.#mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.3, 8), 0x55585c, at.x, 1.65, at.z);
-    this.#mesh(new THREE.ConeGeometry(1.05, 0.34, 16, 1, true), 0xc8412f, at.x, 2.36, at.z, 0, { side: THREE.DoubleSide });
-    this.game.world.addWall?.(at.x - 0.45, at.z, at.x + 0.45, at.z, 1.2);
-  }
+  #cart(at) { this.#item('foodcart', at, { yaw: at.yaw, words: 'HOT DOGS', few: 1 }); }
 
   #fill(px, pz) {
     const { crowd } = this.game;

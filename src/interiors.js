@@ -2,9 +2,11 @@
 // he leaves, from boxes and cylinders merged by finish, so a furnished room is
 // only four draws.
 import * as THREE from 'three';
+import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import { shell } from './shell.js';
+import { Fitout } from './forge/fitout.js';
 import { BIG_ROOMS, BIG_SIZES, BIG_HEIGHTS, BIG_SHELL } from './bigrooms.js';
 
 export const CEILING = 3.3;
@@ -47,7 +49,7 @@ export function floorMap(kind) {
       g.fillRect(random() * 256, random() * 256, 2, 2);
     }
   }
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 4;
@@ -191,6 +193,25 @@ export class Plan {
   }
 
   pick(list) { return list[Math.floor(this.random() * list.length)]; }
+
+  // a made model, from the same generator as the street's: see forge/fitout.js
+  model(kind, x, z, yaw = 0, o = undefined) { return (this.fit ||= new Fitout(this)).stand(kind, x, z, yaw, o); }
+
+  // an inner wall from one point to another, from `low` up to the ceiling
+  partition(x0, z0, x1, z1, low = 0) {
+    const along = Math.abs(x1 - x0) > Math.abs(z1 - z0), t = 0.1, tall = this.tall || CEILING, x = (x0 + x1) / 2, z = (z0 + z1) / 2, w = along ? Math.abs(x1 - x0) : t, d = along ? t : Math.abs(z1 - z0);
+    this.box(w, tall - low, d, this.paint ?? 0xd8d2c4, x, low, z);
+    if (low) { this.box(along ? w + 0.12 : t + 0.04, 0.07, along ? t + 0.04 : d + 0.12, 0xe6e1d6, x, low - 0.02, z); return; }
+    this.box(w + (along ? 0 : 0.024), 0.1, d + (along ? 0.024 : 0), 0xe6e1d6, x, 0, z);
+    this.solid(x, z, w, d, tall);
+  }
+
+  // a board on two wires, read from both sides
+  hang(text, ink, back, x, y, z, w, h) {
+    this.box(w + 0.04, h + 0.04, 0.03, back, x, y - h / 2 - 0.02, z);
+    for (const yaw of [0, Math.PI]) this.label(text, ink, back, x, y, z + (yaw ? -0.018 : 0.018), yaw, w, h);
+    for (const s of [-1, 1]) this.rod(0.004, (this.tall || CEILING) - y - h / 2, 0x55585c, x + s * w * 0.42, y + h / 2, z, 'shine', 5);
+  }
 
   add(geometry, color, x, y, z, yaw = 0, finish = 'matte') {
     const g = geometry, n = g.attributes.position.count;
@@ -348,257 +369,270 @@ export class Plan {
 
 // ---- the rooms ----
 
-const GOODS = [0xc8452f, 0xe3a233, 0x3f7cc0, 0x4f9a53, 0xe9e4d8, 0x8a4f9e, 0xd96c8c, 0x2f8f8a];
+// Which way a model looks, by the wall behind it: IN is away from the door, OUT back
+// towards it, EAST from the left wall, WEST from the right one.
+const IN = 0, OUT = Math.PI, EAST = Math.PI / 2, WEST = -Math.PI / 2;
 
 const ROOMS = {
+  // a studio flat: a bathroom walled off beside the door, a bed under the window
   home(p) {
-    const { w, d } = p;
-    const sofa = p.pick([0x7a3b32, 0x35506b, 0x55604a, 0x6b6660]);
-    const wood = p.pick([0x8a5a34, 0x5b3a26, 0xb08a5a]);
-    // bedroom corner
-    p.block(1.7, 0.42, 2.1, wood, -w / 2 + 1.05, d - 1.25);
-    p.box(1.62, 0.18, 2.0, 0xeeeae0, -w / 2 + 1.05, 0.42, d - 1.25, 0, 'cloth');
-    p.box(1.64, 0.08, 1.35, p.pick([0x3c5a7a, 0x7a4a4a, 0x4a6a55]), -w / 2 + 1.05, 0.56, d - 1.6, 0, 'cloth');
-    p.box(0.6, 0.12, 0.36, 0xf4f1ea, -w / 2 + 0.7, 0.58, d - 0.5, 0, 'cloth');
-    p.box(0.6, 0.12, 0.36, 0xf4f1ea, -w / 2 + 1.4, 0.58, d - 0.5, 0, 'cloth');
-    p.block(0.45, 0.5, 0.42, wood, -w / 2 + 2.2, d - 0.4);
-    p.rod(0.02, 0.3, 0x55585c, -w / 2 + 2.2, 0.5, d - 0.4, 'shine', 6);
-    p.rod(0.13, 0.2, 0xffd9a0, -w / 2 + 2.2, 0.8, d - 0.4, 'glow');
-    p.spot('bed', -w / 2 + 2.3, d - 1.5, 'Bed');
+    const { w, d, tall } = p, left = -w / 2, right = w / 2;
+    p.partition(left, 2.05, left + 2.12, 2.05);
+    p.partition(left + 2.98, 2.05, left + 3.12, 2.05);
+    p.partition(left + 3.12, 0, left + 3.12, 2.1);
+    p.partition(left + 2.12, 2.05, left + 2.98, 2.05, 2.08);
+    p.model('shower', left + 0.47, 0.47, IN, { solid: false, words: 'tiled' });
+    p.model('toilet', left + 1.72, 0.4, IN);
+    p.model('basin', left + 2.55, 0.28, IN, { wide: 0.8 });
+    p.model('mirror', left + 2.55, 0.02, IN, { y: 1.55, words: '0.55 0.75' });
+    p.model('rug', left + 1.5, 1.35, IN, { words: '0.85 0.55' });
+    // the bed, and what is beside it
+    p.model('bed', left + 1.05, d - 1.15, OUT, { words: 'queen' });
+    p.model('nightstand', left + 2.3, d - 0.24, OUT);
+    p.spot('bed', left + 2.3, d - 1.5, 'Bed');
+    p.model('wardrobe', left + 0.33, 4.02, EAST);
+    p.model('bookcase', left + 0.17, 2.66, EAST, { words: '0.9' });
     // somewhere to sit
-    p.box(3.0, 0.012, 2.2, p.pick([0x8f4438, 0x3b5c70, 0xb3a187]), w / 2 - 1.9, 0, 2.6, 0, 'cloth');
-    p.block(0.85, 0.3, 2.1, sofa, w / 2 - 0.55, 2.6, 'cloth');
-    for (const s of [-0.48, 0.48]) p.box(0.66, 0.15, 0.94, sofa, w / 2 - 0.64, 0.3, 2.6 + s, 0, 'cloth');
-    p.box(0.22, 0.45, 2.1, sofa, w / 2 - 0.23, 0.42, 2.6, 0, 'cloth');
-    for (const end of [-1.02, 1.02]) p.box(0.85, 0.24, 0.18, sofa, w / 2 - 0.55, 0.38, 2.6 + end, 0, 'cloth');
-    p.table(w / 2 - 1.8, 2.6, 0.55, 1.1, wood, 0.4);
-    p.block(0.45, 0.45, 1.8, wood, w / 2 - 3.6, 2.6);
-    p.screen(w / 2 - 3.6, 0.55, 2.6, 1.25, 0.72, -Math.PI / 2);
-    // kitchen along the back
-    for (let i = 0; i < 4; i++) {
-      p.block(0.68, 0.9, 0.62, 0xe6e2d8, w / 2 - 0.45 - i * 0.7, d - 0.36);
-      p.box(0.7, 0.05, 0.66, 0x3a3c40, w / 2 - 0.45 - i * 0.7, 0.9, d - 0.36, 0, 'shine');
-      p.box(0.68, 0.7, 0.36, 0xd8d3c8, w / 2 - 0.45 - i * 0.7, 1.55, d - 0.22);
-    }
-    p.box(0.5, 0.02, 0.45, 0x17181a, w / 2 - 1.15, 0.95, d - 0.36, 0, 'shine');
-    p.solid(w / 2 - 3.35, d - 0.4, 0.75, 0.7, 1.9);      // the fridge itself opens: home.js
-    p.spot('fridge', w / 2 - 3.35, d - 1.3, 'Fridge');
-    // a table to eat at, and something to read
-    p.table(0.2, d - 2.1, 1.1, 0.8, wood);
-    p.chair(0.2, d - 2.75, 0, sofa);
-    p.chair(0.2, d - 1.45, Math.PI, sofa);
-    p.shelves(-w / 2 + 0.24, 2.2, 0.1, GOODS, 1.9, false);
-    for (let k = 0; k < 4; k++) {
-      p.box(0.32, 0.03, 1.5, wood, -w / 2 + 0.2, 0.3 + k * 0.48, 2.2);
-      for (let at = -0.7; at < 0.68; at += 0.07) if (p.random() < 0.8) p.box(0.2, 0.22 + p.random() * 0.12, 0.055, p.pick(GOODS), -w / 2 + 0.2, 0.33 + k * 0.48, 2.2 + at);
-    }
-    p.solid(-w / 2 + 0.2, 2.2, 0.34, 1.5, 1.9);
-    p.plant(w / 2 - 0.5, 0.6);
-    p.picture(-w / 2 + 0.03, 1.5, d - 3.3, -Math.PI / 2);
-    p.picture(w / 2 - 0.03, 1.5, 2.6, Math.PI / 2, 1.1, 0.7);
+    p.model('rug', right - 1.95, 2.6, EAST, { words: '2.2 3' });
+    p.model('sofa', right - 0.52, 2.6, WEST, { words: '3' });
+    p.model('coffeetable', right - 1.75, 2.6, EAST, { solid: false });
+    p.model('tvstand', right - 3.66, 2.6, EAST, { words: 'bare 1.7 0.5' });
+    p.screen(right - 3.6, 0.55, 2.6, 1.25, 0.72, WEST);
+    p.model('floorlamp', right - 0.4, 1.12, WEST);
+    p.model('picture', right - 0.01, 2.6, WEST, { y: 1.7, words: '1.2 0.75' });
+    // kitchen along the back: sink, stove, the end of the counter, and the fridge that opens (home.js)
+    p.model('kitchen', right - 2.25, d - 0.33, OUT, { words: '1.42', same: 'kitchen' });
+    p.model('stove', right - 1.15, d - 0.36, OUT);
+    p.model('rangehood', right - 1.15, d - 0.2, OUT, { y: 1.62 });
+    p.model('kitchen', right - 0.41, d - 0.33, OUT, { words: '0.7 dry', same: 'kitchen' });
+    p.model('microwave', right - 0.42, d - 0.34, OUT, { y: 0.92, solid: false });
+    p.solid(right - 3.35, d - 0.4, 0.75, 0.7, 1.9);
+    p.spot('fridge', right - 3.35, d - 1.3, 'Fridge');
+    // a table to eat at, under its own light
+    p.model('diningtable', 0.2, d - 2.1, IN, { words: '1.15 0.8' });
+    p.model('chair', 0.2, d - 2.72, IN, { same: 'table' });
+    p.model('chair', 0.2, d - 1.48, OUT, { same: 'table' });
+    p.model('pendant', 0.2, d - 2.1, IN, { y: tall - 1.2, words: '1' });
+    p.model('houseplant', right - 0.45, 0.45, IN, { words: '1.25' });
+    p.model('rug', 0, 0.62, IN, { words: '0.9 0.6' });
+    p.model('picture', left + 3.18, 1.2, EAST, { y: 1.55, words: '0.5 0.7' });
+    p.model('picture', left + 0.01, d - 1.15, EAST, { y: 1.75, words: '0.9 0.65' });
+    p.model('wallclock', right - 3.35, d - 0.01, OUT, { y: 2.2 });
   },
 
+  // a corner grocery: fruit at the door, three aisles, cold cases along the back
   grocery(p) {
-    const { w, d } = p;
-    for (const z of [3.6, 5.8, 8]) for (const x of [-w / 2 + 2.6, w / 2 - 2.6]) p.shelves(x, z, 3.2, GOODS);
-    // cold cases along the back
-    for (let x = -w / 2 + 0.7; x < w / 2 - 0.5; x += 1.15) {
-      p.block(1.1, 2.1, 0.5, 0xdfe4e8, x, d - 0.28, 'shine');
-      p.box(0.96, 1.7, 0.01, 0xbfe6ff, x, 0.25, d - 0.54, 0, 'glow');
-      for (let k = 0; k < 4; k++) for (let b = -0.38; b < 0.4; b += 0.13) p.rod(0.045, 0.22, p.pick(GOODS), x + b, 0.3 + k * 0.42, d - 0.6);
-    }
-    // fruit and greens by the door
-    for (const [x, c] of [[-w / 2 + 1.1, 0xd9481f], [-w / 2 + 2.4, 0x7cae3a], [w / 2 - 2.4, 0xf0b31c]]) {
-      p.block(1.1, 0.72, 0.8, 0x7a5230, x, 1.5);
-      for (let i = 0; i < 46; i++) p.ball(0.07, c, x + (p.random() - 0.5) * 0.95, 0.76 + p.random() * 0.07, 1.5 + (p.random() - 0.5) * 0.66);
-    }
-    p.counter(w / 2 - 1.3, 1.9, 1.9);
-    p.register(w / 2 - 1.3, 1.9);
+    const { w, d } = p, aisles = [['CEREAL  ·  RICE', 'dry', 'tins'], ['SOUP  ·  SAUCE', 'tins', 'sweets'], ['SOAP  ·  PAPER', 'home', 'beauty']];
+    [3.6, 5.8, 8].forEach((z, i) => {
+      for (const s of [-1, 1]) {
+        p.model('gondola', s * (w / 2 - 2.6), z, IN, { words: `3.2 1.7 ${aisles[i][s < 0 ? 1 : 2]}` });
+        p.model('endcap', s * 1.02, z, s < 0 ? EAST : WEST, { words: s < 0 ? 'drinks' : 'sweets' });
+        p.hang(aisles[i][0], '#ffffff', 0x1f5a3a, s * (w / 2 - 2.6), 2.5, z, 1.7, 0.3);
+      }
+    });
+    let x = -w / 2 + 0.3;
+    for (const [n, wide, sort] of [[5, 3.6, 'drinks'], [4, 2.88, 'cold'], [5, 3.6, 'cold']]) { p.model('cooler', x + wide / 2, d - 0.42, OUT, { words: `${n} ${sort}` }); x += wide + 0.02; }
+    p.model('producebin', -w / 2 + 1.0, 1.2, IN, { words: '3' });
+    p.model('producebin', -w / 2 + 2.85, 1.2, IN, { words: '3' });
+    p.model('breadrack', w / 2 - 0.3, 3.9, WEST, { words: '0.9', solid: false });
+    p.model('baskets', -1.15, 0.5, IN);
+    p.model('trolley', 1.25, 0.75, WEST, { words: 'row' });
+    p.model('counter', w / 2 - 1.3, 1.9, OUT, { words: '1.9 till' });
+    p.model('cardrack', w / 2 - 2.65, 1.6, IN);
+    p.model('wallshelf', w / 2 - 0.22, 2.1, WEST, { words: '1.5 2.1 spirits' });
     p.stand(w / 2 - 1.3, 2.6, Math.PI, ['waiting', 'listen', 'look_around']);
     p.spot('till', w / 2 - 1.3, 1.1, 'Checkout');
     p.stand(0, 4.7, Math.PI / 2, ['waiting', 'look_around', 'phone'], 'any');
     p.stand(-1.2, 6.9, -Math.PI / 2, ['look_around', 'waiting'], 'any');
-    p.banner(2.55, d - 0.05, 5, 0x4ade80);
+    p.label('FRESH  ·  COLD DRINKS  ·  DAIRY', '#f4fff4', 0x1f5a3a, 0, 2.62, d - 0.02, Math.PI, 5.6, 0.42);
+    p.model('wallclock', w / 2 - 0.01, 5.6, WEST, { y: 2.3 });
   },
 
+  // booths down one side, stools at a long bar, the grill behind it
   diner(p) {
-    const { w, d } = p;
-    // booths down one side
+    const { w, d, tall } = p, x = -w / 2 + 0.75;
     for (let z = 2; z < d - 2.2; z += 2.1) {
-      for (const [dz, yaw] of [[-0.62, 0], [0.62, Math.PI]]) {
-        p.block(1.3, 0.45, 0.42, 0xa8322c, -w / 2 + 0.75, z + dz);
-        p.box(1.3, 0.62, 0.12, 0xa8322c, -w / 2 + 0.75, 0.45, z + dz + (yaw ? 0.2 : -0.2));
-        if (p.random() < 0.55) p.seat(-w / 2 + 0.75, z + dz, yaw, 0.46);
+      for (const [dz, yaw] of [[-0.68, 0], [0.68, Math.PI]]) {
+        p.model('booth', x, z + dz, yaw, { words: '1.3', same: 'booth' });
+        if (p.random() < 0.55) p.seat(x, z + dz * 0.92, yaw, 0.46);
       }
-      p.table(-w / 2 + 0.75, z, 1.2, 0.62, 0xe6e0d2);
-      p.rod(0.04, 0.09, 0xf2f2f2, -w / 2 + 0.6, 0.79, z);
-      p.rod(0.025, 0.14, 0xc8342a, -w / 2 + 0.9, 0.79, z);
+      p.model('cafetable', x, z, IN, { words: '1.2 0.62 laid', same: 'booth' });
+      p.model('pendant', x, z, IN, { y: tall - 1.35, words: '1.15', same: 'booth' });
+      p.model('picture', -w / 2 + 0.01, z, EAST, { y: 1.75, words: '0.62 0.5' });
     }
-    p.counter(w / 2 - 1.9, d / 2, 0.01);
-    for (let z = 1.8; z < d - 1.8; z += 0.62) {
-      p.block(0.55, 1.02, 0.63, 0x8c9096, w / 2 - 1.9, z, 'shine');
-      p.box(0.66, 0.05, 0.66, 0xe6e0d2, w / 2 - 1.9, 1.02, z, 0, 'shine');
-      p.rod(0.17, 0.08, 0xa8322c, w / 2 - 2.55, 0.68, z);
-      p.rod(0.03, 0.68, 0xc9ccd1, w / 2 - 2.55, 0, z, 'shine', 6);
-    }
-    p.block(0.6, 0.9, 4.2, 0xc9ccd1, w / 2 - 0.34, d / 2, 'shine');
-    p.box(0.34, 0.4, 0.4, 0x222428, w / 2 - 0.36, 0.9, d / 2 - 1.3, 0, 'shine');
-    p.box(0.5, 0.06, 1.2, 0x2a2b2e, w / 2 - 0.36, 0.9, d / 2 + 0.6, 0, 'shine');
+    p.model('bar', w / 2 - 1.9, 4.5, WEST, { words: '5.5' });
+    for (let z = 2.1; z < d - 1.8; z += 0.68) p.model('stool', w / 2 - 2.72, z, EAST, { words: '0.75', same: 'bar', solid: false });
+    p.model('till', w / 2 - 1.86, d / 2 - 0.62, WEST, { y: 1.08 });
+    p.model('kitchen', w / 2 - 0.33, d / 2 - 1.7, WEST, { words: '2 low' });
+    p.model('espresso', w / 2 - 0.34, d / 2 - 1.35, WEST, { y: 0.92 });
+    p.model('grillline', w / 2 - 0.42, d / 2 + 0.6, WEST, { words: '2.4' });
+    p.model('hood', w / 2 - 0.52, d / 2 + 0.6, WEST, { y: 2.0, words: '2.6' });
+    p.model('fridge', w / 2 - 0.4, d / 2 + 2.4, WEST);
+    for (const z of [-2.2, -0.85]) p.model('menuboard', w / 2 - 0.02, d / 2 + z, WEST, { y: 1.72, words: '1.25 0.75', same: 'menu' });
+    p.model('jukebox', -w / 2 + 2.6, d - 0.36, OUT);
+    p.model('houseplant', -w / 2 + 0.5, d - 0.55, IN, { words: '1.4' });
+    p.model('cashmachine', 1.35, 0.36, IN);
     p.stand(w / 2 - 1.15, d / 2 - 0.6, -Math.PI / 2, ['waiting', 'listen', 'work_table']);
     p.stand(w / 2 - 1.15, d / 2 + 1.4, -Math.PI / 2, ['work_table', 'look_around']);
     p.spot('till', w / 2 - 2.9, d / 2 - 0.6, 'Counter');
-    p.banner(2.5, d - 0.05, 3.4, 0xff8a5a);
+    p.label('EGGS  ·  PANCAKES  ·  PIE  ·  COFFEE', '#fff0d8', 0x8a2a24, 0.6, 2.66, d - 0.02, Math.PI, 4.6, 0.4);
   },
 
   college(p) {
     const { w, d } = p;
-    p.box(w * 0.62, 1.3, 0.05, 0x1f4d3a, 0, 0.95, d - 0.06);
-    p.box(w * 0.64, 0.05, 0.12, 0xb9bec4, 0, 0.92, d - 0.1, 0, 'shine');
-    for (let i = 0; i < 26; i++) p.box(0.1 + p.random() * 0.5, 0.025, 0.004, 0xdfe8e2, -w * 0.27 + p.random() * w * 0.5, 1.2 + Math.floor(p.random() * 6) * 0.16, d - 0.092, 0, 'glow');
-    p.table(1.6, d - 1.5, 1.5, 0.7, 0x5b3a26, 0.76);
-    p.screen(1.3, 0.8, d - 1.45, 0.45, 0.3);
+    p.model('whiteboard', 0, d - 0.01, OUT, { y: 0.95, words: '6.2 1.3 chalk' });
+    p.model('desk', 1.6, d - 1.6, IN, { words: '1.5 0.7 set' });
+    p.model('officechair', 1.6, d - 0.85, OUT, { solid: false });
+    p.model('lectern', -0.4, d - 1.7, OUT);
     p.stand(-0.4, d - 1.1, Math.PI, ['talk', 'explain', 'documents', 'listen']);
     for (let row = 0; row < 4; row++) {
       for (const x of [-3.2, -1.9, -0.6, 0.6, 1.9, 3.2]) {
         const z = 2.3 + row * 1.45;
-        p.table(x, z + 0.38, 0.75, 0.45, 0xb08a5a, 0.72);
-        p.chair(x, z - 0.12, 0);
+        p.model('schooldesk', x, z + 0.36, IN, { words: String((row * 3 + Math.round(x)) & 1), same: `desk ${(row + Math.round(x * 2)) & 3}`, solid: false });
+        p.model('schoolchair', x, z - 0.12, IN, { same: 'class' });
         if (p.random() < 0.5 && !(row === 0 && x === -0.6)) p.seat(x, z - 0.12, 0, 0.45);
-        if (p.random() < 0.6) p.box(0.22, 0.02, 0.3, p.pick(GOODS), x, 0.77, z + 0.34);
       }
     }
     p.spot('desk', -0.6, 1.4, 'Your desk');
-    p.shelves(-w / 2 + 0.24, d / 2, 0.1, GOODS, 2, false);
-    p.picture(-w / 2 + 0.03, 1.6, d / 2, -Math.PI / 2, 1.2, 0.8);
-    p.picture(w / 2 - 0.03, 1.6, d / 2 - 2, Math.PI / 2, 1.2, 0.8);
-    p.picture(w / 2 - 0.03, 1.6, d / 2 + 2, Math.PI / 2, 1.2, 0.8);
+    p.model('bookcase', -w / 2 + 0.17, d / 2 + 0.6, EAST, { words: '1.2' });
+    p.model('bookcase', -w / 2 + 0.17, d / 2 - 0.65, EAST, { words: '1.2' });
+    p.model('filing', w / 2 - 0.36, d - 0.5, WEST);
+    p.model('globe', w / 2 - 0.36, d - 0.5, WEST, { y: 1.34, k: 0.9 });
+    p.model('wallclock', 0, d - 0.01, OUT, { y: 2.65 });
+    p.model('picture', -w / 2 + 0.01, 1.9, EAST, { y: 1.65, words: '1.2 0.8' });
+    p.model('picture', w / 2 - 0.01, d / 2 - 2, WEST, { y: 1.65, words: '1.2 0.8' });
+    p.model('picture', w / 2 - 0.01, d / 2, WEST, { y: 1.65, words: '0.8 1.1' });
+    p.model('picture', w / 2 - 0.01, d / 2 + 2, WEST, { y: 1.65, words: '1.2 0.8' });
+    p.model('houseplant', w / 2 - 0.45, 0.5, IN, { words: '1.3' });
   },
 
   office(p) {
     const { w, d } = p;
     for (const z of [3, 5.4]) {
       for (const x of [-3.2, -1.2, 1.2, 3.2]) {
-        p.table(x, z, 1.5, 0.75, 0xd6d0c4);
-        p.screen(x, 0.85, z + 0.18, 0.55, 0.34);
-        p.box(0.42, 0.02, 0.15, 0x222428, x, 0.79, z - 0.12);
-        p.chair(x, z - 0.68, 0);
-        if (p.random() < 0.55) p.seat(x, z - 0.68, 0, 0.45);
-        p.box(0.05, 0.5, 0.75, 0x6f7f90, x + 0.8, 0.77, z);
+        p.model('desk', x, z, OUT, { words: '1.45 0.75 set', same: 'desk ' + ((x > 0) + (z > 4) * 2) });
+        p.model('officechair', x, z - 0.72, IN, { same: 'desk', solid: false });
+        if (p.random() < 0.55) p.seat(x, z - 0.72, 0, 0.45);
+        p.model('cubicle', x, z + 0.43, IN, { words: '1.5 1.25', same: 'desk' });
       }
+      for (const x of [-2.2, 0, 2.2]) p.model('cubicle', x, z - 0.22, EAST, { words: '1.3 1.25', same: 'desk', solid: false });
     }
-    p.table(0, d - 1.7, 3, 1.1, 0x5b3a26);
-    for (const x of [-1, 0, 1]) { p.chair(x, d - 0.85, Math.PI); p.chair(x, d - 2.55, 0); }
-    p.block(0.4, 1.1, 0.4, 0xe8edf2, w / 2 - 0.4, 1.4);
-    p.rod(0.15, 0.34, 0x8fd0f0, w / 2 - 0.4, 1.1, 1.4, 'shine');
-    p.plant(-w / 2 + 0.5, 0.7, 1.4);
-    p.plant(w / 2 - 0.5, d - 0.6, 1.4);
-    p.screen(0, 1.3, d - 0.06, 1.8, 1, 0, 0x3f6f9a);
+    p.model('diningtable', 0, d - 1.55, IN, { words: '3 1.1' });
+    for (const x of [-1, 0, 1]) { p.model('officechair', x, d - 0.72, OUT, { same: 'meet', solid: false }); p.model('officechair', x, d - 2.36, IN, { same: 'meet', solid: false }); }
+    p.model('watercooler', w / 2 - 0.25, 1.4, WEST);
+    p.model('copier', w / 2 - 0.42, 2.5, WEST);
+    for (let i = 0; i < 4; i++) p.model('filing', -w / 2 + 0.34, 1.6 + i * 0.48, EAST, { same: 'files' });
+    p.model('houseplant', -w / 2 + 0.5, 0.7, IN, { words: '1.6' });
+    p.model('houseplant', w / 2 - 0.5, d - 0.6, IN, { words: '1.6' });
+    p.model('tvwall', 0, d - 0.01, OUT, { y: 1.3, words: '1.8 1' });
+    p.model('whiteboard', -w / 2 + 0.01, d - 1.9, EAST, { y: 0.95, words: '2 1.1 white' });
+    p.model('serverrack', -w / 2 + 0.5, d - 0.42, EAST);
+    p.model('picture', w / 2 - 0.01, 4.4, WEST, { y: 1.65, words: '1.1 0.75' });
+    p.model('wallclock', w / 2 - 0.01, 6, WEST, { y: 2.2 });
     p.stand(2.4, d - 2.3, -Math.PI / 2, ['talk', 'documents', 'listen']);
     p.spot('work', 1.2, 1.5, 'Your desk');
   },
 
   clinic(p) {
     const { w, d } = p;
-    p.counter(-w / 2 + 1.6, 2.4, 2.2, 0x9fb8c8);
-    p.register(-w / 2 + 1.6, 2.4);
+    p.model('counter', -w / 2 + 1.6, 2.4, OUT, { words: '2.2 till' });
     p.stand(-w / 2 + 1.6, 3.1, Math.PI, ['documents', 'listen', 'waiting'], 'medical_female_01');
     p.spot('till', -w / 2 + 1.6, 1.6, 'Reception');
-    for (let x = w / 2 - 0.5; x > 0.8; x -= 0.62) { p.chair(x, 1.1, 0, 0x3f7cc0); if (p.random() < 0.4) p.seat(x, 1.1, 0, 0.45); }
-    for (const x of [-w / 2 + 1.3, 0, w / 2 - 1.3]) {
-      p.block(0.95, 0.55, 2, 0xc9ccd1, x, d - 1.2, 'shine');
-      p.box(0.9, 0.12, 1.95, 0xf4f6f8, x, 0.55, d - 1.2);
-      p.box(0.6, 0.1, 0.35, 0xffffff, x, 0.67, d - 0.45);
-      p.box(0.04, 1.5, 1.7, 0x8fc7c0, x + 0.85, 0.35, d - 1.3);
-      p.screen(x - 0.55, 1.15, d - 0.2, 0.34, 0.26, 0, 0x4ade80);
-      p.rod(0.015, 1.7, 0xc9ccd1, x - 0.6, 0, d - 0.9, 'shine', 6);
+    p.model('filing', -w / 2 + 0.34, 3.4, EAST, { same: 'files' });
+    p.model('filing', -w / 2 + 0.34, 3.88, EAST, { same: 'files' });
+    for (let x = w / 2 - 0.5; x > 1; x -= 0.62) { p.model('schoolchair', x, 0.62, IN, { same: 'wait' }); if (p.random() < 0.4) p.seat(x, 0.62, 0, 0.45); }
+    p.model('watercooler', w / 2 - 0.25, 1.6, WEST);
+    for (const [i, x] of [-w / 2 + 1.3, 0, w / 2 - 1.3].entries()) {
+      p.model('hospitalbed', x, d - 1.12, OUT, { same: 'bed' });
+      p.model('vitals', x - 0.8, d - 0.45, OUT, { same: 'bed' });
+      p.model('ivstand', x + 0.75, d - 0.5, OUT);
+      if (i < 2) p.model('privacyscreen', x + 1.35, d - 1.15, EAST, { words: '2', same: 'bed' });
     }
+    p.model('medtrolley', 2.3, 4.1, WEST);
+    p.model('picture', w / 2 - 0.01, 3.2, WEST, { y: 1.6, words: '0.6 0.85' });
+    p.model('picture', w / 2 - 0.01, 4.2, WEST, { y: 1.6, words: '0.6 0.85' });
+    p.model('wallclock', -w / 2 + 0.01, 2.4, EAST, { y: 2.2 });
+    p.model('houseplant', -w / 2 + 0.45, 0.5, IN, { words: '1.3' });
     p.stand(1.3, d - 2.6, 0, ['waiting', 'documents'], 'medical_female_01');
-    p.box(0.7, 0.2, 0.04, 0xe23b3b, 0, 2.3, d - 0.05, 0, 'glow');
-    p.box(0.2, 0.7, 0.04, 0xe23b3b, 0, 2.05, d - 0.052, 0, 'glow');
+    p.label('+  URGENT CARE', '#ffffff', 0xb8322c, 0, 2.6, d - 0.02, Math.PI, 2.6, 0.4);
   },
 
   gym(p) {
     const { w, d } = p;
-    for (const x of [-3, -1.4, 0.2]) {
-      p.block(0.75, 0.22, 1.8, 0x26282b, x, d - 1.4);
-      for (const sx of [-0.33, 0.33]) p.box(0.05, 1.0, 0.05, 0x8c9096, x + sx, 0.22, d - 0.6, 0, 'shine');
-      p.screen(x, 1.2, d - 0.6, 0.55, 0.26, 0, 0x4ade80);
-    }
-    p.box(w * 0.4, 1.9, 0.02, 0x9fc4d8, w / 4, 0.25, d - 0.03, 0, 'shine');
-    for (const z of [2.6, 4.6]) {
-      p.block(0.42, 0.45, 1.2, 0x8a1f1f, w / 2 - 1.6, z);
-      for (const sx of [-0.55, 0.55]) p.rod(0.03, 1.1, 0x8c9096, w / 2 - 1.6 + sx, 0, z + 0.45, 'shine', 6);
-      p.box(1.9, 0.035, 0.035, 0xc9ccd1, w / 2 - 1.6, 1.08, z + 0.45, 0, 'shine');
-      for (const sx of [-0.82, 0.82]) p.box(0.09, 0.42, 0.42, 0x17181a, w / 2 - 1.6 + sx, 0.88, z + 0.45, 0, 'shine');
-    }
-    for (let k = 0; k < 2; k++) {
-      p.block(0.5, 0.05, 3, 0x3a3c40, -w / 2 + 0.4, 3.4);
-      for (let z = 2.1; z < 4.8; z += 0.34) {
-        p.ball(0.09 + k * 0.01, 0x222428, -w / 2 + 0.25, 0.55 + k * 0.4, z, 'shine');
-        p.ball(0.09 + k * 0.01, 0x222428, -w / 2 + 0.55, 0.55 + k * 0.4, z, 'shine');
-      }
-      p.box(0.5, 0.04, 3, 0x55585c, -w / 2 + 0.4, 0.44 + k * 0.4, 3.4, 0, 'shine');
-    }
+    for (const x of [-3.7, -2.4, -1.1, 0.2]) p.model('treadmill', x, d - 1.35, IN, { same: 'line' });
+    for (const x of [-3.05, -0.45]) p.model('tvwall', x, d - 0.01, OUT, { y: 1.95, words: '1.2 0.68' });
+    p.model('mirror', w / 4 + 0.2, d - 0.01, OUT, { y: 1.25, words: '3.9 2' });
+    p.model('mirror', w / 2 - 0.01, 3.6, WEST, { y: 1.25, words: '4.4 2' });
+    for (const z of [2.5, 4.7]) p.model('benchpress', w / 2 - 1.55, z, IN, { same: 'bench' });
+    p.model('squatrack', 2.3, d - 1.15, OUT);
+    p.model('cablemachine', w / 2 - 0.75, d - 0.6, OUT);
+    p.model('dumbbells', -w / 2 + 0.36, 3.3, EAST, { words: '3' });
+    p.model('kettlebells', -w / 2 + 0.5, 5.35, EAST);
+    p.model('punchbag', -w / 2 + 0.9, 1.0, IN);
+    p.model('mats', -2.2, 1.35, IN);
+    p.model('exercisebike', 1.75, 1.0, IN, { same: 'bike' });
+    p.model('exercisebike', 2.65, 1.0, IN, { same: 'bike' });
+    p.model('watercooler', w / 2 - 0.25, 0.6, WEST);
+    p.model('wallclock', 0.9, d - 0.01, OUT, { y: 2.5 });
     p.stand(-1, 3.4, Math.PI / 2, ['waiting', 'look_around', 'scratch_head'], 'any');
-    p.stand(1.6, 5.4, Math.PI, ['talk', 'waiting', 'drink'], 'any');
+    p.stand(1.2, 5.2, Math.PI, ['talk', 'waiting', 'drink'], 'any');
     p.spot('train', 0, 2.2, 'Training floor');
   },
 
   laundry(p) {
     const { w, d } = p;
-    for (let x = -w / 2 + 0.55; x < w / 2 - 0.3; x += 0.82) {
-      for (const [z, face] of [[d - 0.42, -1], [3.7, -1]]) {
-        if (z < d - 1 && Math.abs(x) > w / 2 - 2) continue;
-        p.block(0.76, 0.95, 0.66, 0xe9ecef, x, z, 'shine');
-        p.add(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 16).rotateX(Math.PI / 2), 0x3a5568, x, 0.48, z + face * 0.35, 0, 'shine');
-        p.add(new THREE.CylinderGeometry(0.17, 0.17, 0.06, 16).rotateX(Math.PI / 2), p.pick([0x6fa8c8, 0x9a6f8f, 0xb9a06a]), x, 0.48, z + face * 0.355);
-        p.box(0.5, 0.08, 0.02, 0x4ade80, x, 0.83, z + face * 0.34, 0, 'glow');
-      }
-    }
-    for (const x of [-1.2, -0.55, 0.1]) { p.chair(x, 1.0, 0, 0xd9812e); if (p.random() < 0.4) p.seat(x, 1.0, 0, 0.45); }
-    p.table(w / 2 - 1.1, 1.8, 1.4, 0.7, 0xd9d4c8, 0.85);
-    for (let i = 0; i < 4; i++) p.box(0.34, 0.07, 0.28, p.pick(GOODS), w / 2 - 1.5 + i * 0.28, 0.9 + (i % 2) * 0.07, 1.8);
+    for (let i = 0; i < 5; i++) p.model('washer', -w / 2 + 0.5 + i * 0.78, d - 0.46, OUT, { words: 'coin', same: 'wash' });
+    p.model('dryerbank', w / 2 - 1.72, d - 0.52, OUT, { words: '4' });
+    for (let x = -1.65; x < 1.7; x += 0.78) { p.model('washer', x, 3.6, OUT, { words: 'coin', same: 'wash' }); p.model('washer', x, 4.34, IN, { words: 'coin', same: 'wash' }); }
+    for (const x of [-2.2, -1.62, -1.04]) { p.model('schoolchair', x, 0.6, IN, { same: 'wait' }); if (p.random() < 0.4) p.seat(x, 0.6, 0, 0.45); }
+    p.model('foldtable', w / 2 - 1.1, 1.8, OUT, { words: '1.4 0.7' });
+    p.model('laundrycart', -w / 2 + 0.6, 2.6, EAST);
+    p.model('laundrycart', w / 2 - 0.55, 3.7, WEST);
+    p.model('vending', -w / 2 + 0.5, 1.3, EAST);
+    p.model('wallclock', -w / 2 + 0.01, 3.6, EAST, { y: 2.2 });
+    p.model('menuboard', w / 2 - 0.01, 2, WEST, { y: 1.5, words: '1 0.7' });
     p.stand(w / 2 - 1.1, 2.5, Math.PI, ['work_table', 'waiting', 'phone'], 'any');
     p.spot('till', w / 2 - 2.4, 1.9, 'Washers');
-    p.banner(2.5, d - 0.05, 3, 0x38bdf8);
+    p.label('WASH  ·  DRY  ·  FOLD', '#ffffff', 0x2a6a9a, 0, 2.6, d - 0.02, Math.PI, 3.6, 0.42);
   },
 
   barber(p) {
     const { w, d } = p;
-    for (const [i, z] of [1.9, 3.5, 5.1].entries()) {
-      p.box(0.04, 1.2, 1.0, 0xaed4e6, -w / 2 + 0.03, 1.0, z, 0, 'shine');
-      p.block(0.34, 0.85, 1.1, 0x4a3426, -w / 2 + 0.2, z);
-      for (let k = 0; k < 4; k++) p.rod(0.035, 0.16, p.pick(GOODS), -w / 2 + 0.22, 0.85, z - 0.35 + k * 0.22);
-      p.rod(0.26, 0.08, 0xc9ccd1, -w / 2 + 1.25, 0, z, 'shine', 14);
-      p.rod(0.06, 0.45, 0xc9ccd1, -w / 2 + 1.25, 0.08, z, 'shine');
-      p.block(0.56, 0.14, 0.56, 0x8a1f1f, -w / 2 + 1.25, z);
-      p.box(0.56, 0.14, 0.56, 0x8a1f1f, -w / 2 + 1.25, 0.5, z);
-      p.box(0.14, 0.62, 0.56, 0x8a1f1f, -w / 2 + 1.58, 0.6, z);
-      if (i < 2) p.stand(-w / 2 + 0.85, z + 0.1, Math.PI / 2, ['work_table', 'talk', 'listen'], 'any');
+    for (const [i, z] of [1.7, 3.4, 5.1].entries()) {
+      p.model('barberstation', -w / 2 + 0.2, z, EAST, { words: '1.15', same: 'station' });
+      p.model('barberchair', -w / 2 + 1.3, z, WEST, { same: 'station' });
+      if (i < 2) p.stand(-w / 2 + 1.25, z + 0.72, Math.PI, ['work_table', 'talk', 'listen'], 'any');
     }
-    for (const z of [2, 2.62, 3.24]) { p.chair(w / 2 - 0.45, z, -Math.PI / 2, 0x55604a); if (p.random() < 0.5) p.seat(w / 2 - 0.45, z, -Math.PI / 2, 0.45); }
-    p.plant(w / 2 - 0.5, d - 0.6, 1.2);
-    p.picture(w / 2 - 0.03, 1.6, 4.6, Math.PI / 2, 0.9, 0.7);
+    for (const z of [1.5, 2.12, 2.74]) { p.model('chair', w / 2 - 0.4, z, WEST, { same: 'wait' }); if (p.random() < 0.5) p.seat(w / 2 - 0.4, z, -Math.PI / 2, 0.45); }
+    p.model('coffeetable', w / 2 - 1.2, 2.1, EAST, { k: 0.8, solid: false });
+    p.model('counter', w / 2 - 1.1, d - 1.5, OUT, { words: '1.3 till' });
+    p.model('hooddryer', w / 2 - 0.45, 4.1, WEST);
+    p.model('houseplant', w / 2 - 0.5, d - 0.45, IN, { words: '1.5' });
+    p.model('picture', w / 2 - 0.01, 2.1, WEST, { y: 1.7, words: '1.1 0.75' });
+    p.model('picture', w / 2 - 0.01, 4.9, WEST, { y: 1.7, words: '0.55 0.75' });
+    p.model('wallclock', 0, d - 0.01, OUT, { y: 2.2 });
     p.spot('till', 0.2, d - 2, 'Barber chair');
-    p.banner(2.5, d - 0.05, 2.6, 0xf87171);
+    p.label('CUTS  ·  SHAVES  ·  FADES', '#fff4e0', 0x6a1f1c, -0.2, 2.72, d - 0.02, Math.PI, 3.6, 0.4);
   },
 
   rental(p) {
     const { w, d } = p;
-    p.table(0, d - 2, 1.8, 0.85, 0x5b3a26);
-    p.screen(0.5, 0.82, d - 1.85, 0.5, 0.32);
-    p.chair(0, d - 1.2, Math.PI);
-    p.chair(-0.45, d - 2.8, 0);
-    p.chair(0.45, d - 2.8, 0);
+    p.model('rug', 0, d - 2.3, IN, { words: '3.4 2.4' });
+    p.model('desk', 0, d - 2, IN, { words: '1.8 0.85 set' });
+    p.model('officechair', 0, d - 1.15, OUT, { solid: false });
+    for (const x of [-0.45, 0.45]) p.model('chair', x, d - 2.8, IN, { same: 'desk' });
     p.stand(0, d - 1.2, Math.PI, ['documents', 'listen', 'talk']);
     p.spot('till', 0, d - 3.4, 'Rental desk');
-    for (let i = 0; i < 4; i++) {
-      p.picture(-w / 2 + 0.03, 1.3, 1.4 + i * 1.3, -Math.PI / 2, 0.9, 0.65);
-      p.picture(w / 2 - 0.03, 1.3, 1.4 + i * 1.3, Math.PI / 2, 0.9, 0.65);
-    }
-    p.plant(-w / 2 + 0.5, d - 0.6, 1.3);
-    p.plant(w / 2 - 0.5, 0.6);
-    p.banner(2.4, d - 0.05, 3, 0x7db8ff);
+    for (let i = 0; i < 4; i++) for (const s of [-1, 1]) p.model('picture', s * (w / 2 - 0.01), 1.4 + i * 1.3, s < 0 ? EAST : WEST, { y: 1.65, words: '0.9 0.65' });
+    p.model('filing', w / 2 - 0.34, d - 0.5, WEST, { same: 'files' });
+    p.model('filing', w / 2 - 0.34, d - 1, WEST, { same: 'files' });
+    p.model('sofa', -w / 2 + 0.5, 2.5, EAST, { words: '2' });
+    p.model('coffeetable', -w / 2 + 1.55, 2.5, EAST, { solid: false });
+    p.model('watercooler', w / 2 - 0.25, 1, WEST);
+    p.model('bookcase', -1.9, d - 0.17, OUT, { words: '1.1' });
+    p.model('houseplant', -w / 2 + 0.5, d - 0.6, IN, { words: '1.5' });
+    p.model('houseplant', w / 2 - 0.5, 0.5, IN, { words: '1.2' });
+    p.label('FIND YOUR NEXT HOME', '#ffffff', 0x24476a, 0.4, 2.62, d - 0.02, Math.PI, 3.4, 0.42);
   },
 };
 
@@ -623,7 +657,7 @@ function lettering(list) {
     for (let v = 0; v < uv.count; v++) uv.setXY(v, (x + 2 + uv.getX(v) * (cw - 4)) / c.width, 1 - (y + 2 + (1 - uv.getY(v)) * (row - 4)) / c.height);
     parts.push(plane.rotateY(l.yaw).translate(l.x, l.y, l.z));
   });
-  const map = new THREE.CanvasTexture(c);
+  const map = once(new THREE.CanvasTexture(c));
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
   const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ map }));
@@ -641,11 +675,12 @@ const SHELL = {
 };
 
 // build one at (cx, cz), door in the middle of the near wall
-export function buildRoom(type, seed, cx, cz) {
+export function buildRoom(type, seed, cx, cz, bare = false) {
   const [w, d] = SIZES[type] || SIZES.home, tall = BIG_HEIGHTS[type] || CEILING;
   const plan = new Plan(cx, cz, w, d, seed);
   const [floor, paints] = SHELL[type] || SHELL.home;
   const paint = plan.pick(paints);
+  plan.tall = tall; plan.paint = paint;
   const box = shell(plan, type, tall, paint, floorMap);
   plan.walls.push(
     cx - w / 2, cz, cx - w / 2, cz + d, tall, cx + w / 2, cz, cx + w / 2, cz + d, tall,
@@ -665,13 +700,16 @@ export function buildRoom(type, seed, cx, cz) {
   }
   const words = plan.labels.length ? lettering(plan.labels) : null;
   if (words) group.add(words);
+  // the furniture comes from the workers a moment later: whoever lets him in waits for `ready`
+  const ready = plan.fit && !bare ? plan.fit.make(group).catch((e) => console.error('room:', e)) : Promise.resolve();
   const dispose = () => {
+    plan.fit?.dispose();
     group.removeFromParent();
     group.traverse((o) => o.geometry?.dispose());
     box.dispose();
     glow.dispose();
     if (words) { words.material.map.dispose(); words.material.dispose(); }
   };
-  return { type, group, dispose, w, d, cx, cz, tall, glow, parts: plan.parts, windows: box.windows, skins: box.skins, view: box.view, solid: box.solid, upstairs: box.far, walls: plan.walls, seats: plan.seats, stands: plan.stands, spots: plan.spots, decks: plan.decks,
+  return { type, group, ready, fit: plan.fit, dispose, w, d, cx, cz, tall, glow, parts: plan.parts, windows: box.windows, skins: box.skins, view: box.view, solid: box.solid, upstairs: box.far, walls: plan.walls, seats: plan.seats, stands: plan.stands, spots: plan.spots, decks: plan.decks,
     door: { x: cx, z: cz + 0.7 } };
 }
