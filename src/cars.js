@@ -20,7 +20,7 @@ export const KINDS = Object.fromEntries([...Object.keys(MODELS).filter((k) => !M
 // wheel; wheel: how fast the wheel goes over; side: cornering it can hold; hold:
 // how fast a slide dies; pull: how long it keeps accelerating; lean: body roll;
 // tail: how readily the back steps out; note: how high the engine sings.
-const FEEL = {
+export const FEEL = {
   'supercar': { turn: 15, wheel: 6.5, side: 16, hold: 11, pull: 3, lean: 0.35, tail: 0.8, note: 1.38 },
   'grand tourer': { turn: 11, wheel: 5.5, side: 14, hold: 9.5, pull: 2.6, lean: 0.55, tail: 1, note: 1.15 },
   'muscle car': { turn: 8, wheel: 5, side: 11.5, hold: 5.5, pull: 2.2, lean: 0.95, tail: 1.6, note: 0.74 },
@@ -511,7 +511,8 @@ export class Fleet {
     }
   }
 
-  update(dt, at, playerInput, people) {
+  // `mine`: his own car may go by another time than the rest (cheats.js)
+  update(dt, at, playerInput, people, mine = dt) {
     this.time = (this.time || 0) + dt;
     this.drivers.untie(dt);
     AROUND.town.value = -1;
@@ -541,13 +542,14 @@ export class Fleet {
         // is drawn as a plain shape, and 30 steps a second is plenty
         if (car.owed > (far < 60 ? dt * 1.5 : 0.03)) { this.#rail(car, car.owed, people); car.owed = 0; }
       }
-      else if (car.type === 'player') car.drive(dt, playerInput, this.world);
+      else if (car.type === 'player') car.drive(mine, playerInput, this.world);
       else if (car.type === 'police') car.drive(dt, car.ai(dt), this.world);
       else if (car.speed > 0.05 || car.airborne || Math.abs(car.yawRate) > 0.03) car.drive(dt, null, this.world);
       else if (Math.abs(car.sway.pitch[1]) + Math.abs(car.sway.roll[1]) + Math.abs(car.sway.lift[1]) > 0.002) car.roll(dt, 0, 0);
-      car.tumble(dt);
-      car.upset = Math.abs(car.tip.a) > 1.2 ? car.upset + dt : 0;
-      if (car.type !== 'wreck' && car.mesh.visible) car.dress(dt, this.time);
+      const own = car.type === 'player' ? mine : dt;
+      car.tumble(own);
+      car.upset = Math.abs(car.tip.a) > 1.2 ? car.upset + own : 0;
+      if (car.type !== 'wreck' && car.mesh.visible) car.dress(own, this.time);
       // a shaken driver gets out once the car has stopped
       if (car.type === 'loose' && car.shaken && car.riders?.length && car.speed < 1 && (car.shaken -= dt) <= 0) this.onAbandon?.(car);
     }

@@ -61,8 +61,11 @@ export class Frames {
     for (const ped of [...g.crowd.peds]) g.crowd.remove(ped);
     const { phone } = g;
     if (phone?.way) phone.way = { ...phone.way, x: phone.way.x + s.fx - fx, z: phone.way.z + s.fz - fz };
+    const sx = s.fx - fx, sz = s.fz - fz;
     if (fx !== s.fx || fz !== s.fz) s.shift(fx, fz);
-    for (const v of new Set([p.pos, p.car?.pos].filter(Boolean))) { v.x += dx; v.z += dz; }
+    // (out of his body, that stays at its place in the country, and only he goes: cheats.js)
+    if (p.away) { p.away.x += dx; p.away.z += dz; }
+    for (const v of new Set([p.pos, p.car?.pos].filter(Boolean))) { v.x += p.away ? sx : dx; v.z += p.away ? sz : dz; }
     g.camera.position.x += dx; g.camera.position.z += dz;
     p.eyeY = null; g.dry = null; this.known.clear();
     // the ground, then what stands on it
@@ -78,8 +81,9 @@ export class Frames {
     // set down in the lane of a plain street, part of the way along it, never in the middle of a crossing
     const plain = (e) => e.drive && !e.fast && !e.quick && !e.ramp;
     if (land) { const spot = g.nav.nearest(p.at.x, p.at.z, (e) => plain(e) && e.len > 45 && !/^(US|SR|INTERSTATE|COUNTY)/i.test(e.name || '')) || g.nav.nearest(p.at.x, p.at.z, plain); if (spot) spot.s = Math.min(Math.max(spot.s, Math.min(spot.edge.len / 2, 34)), Math.max(spot.edge.len / 2, spot.edge.len - 34)); if (spot?.edge && Math.hypot(...(({ x, z }) => [x - p.at.x, z - p.at.z])(g.nav.point(spot.edge, 1, spot.s, 0))) < 3500) { const q = g.nav.point(spot.edge, 1, spot.s, p.car ? 2 : spot.edge.width / 2 + 1.4); p.at.x = q.x; p.at.z = q.z; yaw ??= Math.atan2(spot.edge.pts.at(-1)[0] - spot.edge.pts[0][0], spot.edge.pts.at(-1)[1] - spot.edge.pts[0][1]); } }
-    if (p.car) p.car.place(p.at.x, p.at.z, yaw ?? p.car.yaw, g.world);
-    p.pos.x = p.at.x; p.pos.z = p.at.z; p.pos.y = p.at.y = g.world.floorAt(p.at.x, p.at.z);
+    if (p.car && !p.away) p.car.place(p.at.x, p.at.z, yaw ?? p.car.yaw, g.world);
+    p.at.y = g.world.floorAt(p.at.x, p.at.z);
+    if (!p.away) p.pos.copy(p.at);
     if (yaw != null) p.yaw = p.camYaw = yaw;
     for (let i = 0; i < 40; i++) { g.homes.update(0.05, p.at); g.woods.update(p.at, g.camera, 30); }
     g.boroughs.prime(p.at);

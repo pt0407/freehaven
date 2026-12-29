@@ -265,13 +265,14 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
     }
   }
 
-  update(dt) {
+  // `mine`: he may be quicker than the street (cheats.js), and it has to be there before him
+  update(dt, mine = dt) {
     const g = this.game, p = g.player.at;
     // slept, waited or served time: the street is made up afresh at once
     const jumped = this.then != null && Math.abs(g.clock.total - this.then) > 30;
     this.then = g.clock.total;
     if (jumped) { this.walkers.length = 0; this.wait = 0; this.jumped = true; }
-    this.wait -= dt;
+    this.wait -= mine;
     const beat = this.wait <= 0;
     if (beat) {
       this.wait = 0.3;

@@ -468,6 +468,7 @@ export class Police {
   }
 
   sees(from, target) {
+    if (this.game.player.away === target) return false;
     eye.set(from.x, from.y + 1.6, from.z);
     way.set(target.x - eye.x, target.y + 1.2 - eye.y, target.z - eye.z);
     const d = way.length();
@@ -496,7 +497,7 @@ export class Police {
   // the nearest officer, car or helicopter with him in view: distance, or null
   #spotted() {
     const g = this.game, p = g.player, at = p.at;
-    if (g.town.room) return null;
+    if (g.town.room || p.away) return null;
     const chasing = this.state === 'chase';
     let best = null;
     const take = (d) => { if (best === null || d < best) best = d; };
@@ -600,7 +601,7 @@ export class Police {
     const boxed = this.state === 'chase' && (player.car ? player.car.speed < 1.5 && nearest < 6.5
       : Math.hypot(player.vel.x, player.vel.z) < 1.3 && close && !this.armed);
     const yields = this.hands > 0.8 && (close || nearest < 7);
-    this.hold = yields || boxed && this.level <= 3 ? this.hold + dt : 0;
+    this.hold = !player.away && (yields || boxed && this.level <= 3) ? this.hold + dt : 0;
     if (this.hold > (yields ? 0.9 : 2.2)) { this.hold = 0; g.busted(); }
   }
 

@@ -37,6 +37,7 @@ export const ACTIONS = [
   ['wheel', 'Tab', 'Weapon wheel (hold)', 'Weapons'], ['reload', 'KeyR', 'Reload', 'Weapons'], ['aim', 'KeyQ', 'Aim down the sights', 'Weapons'], ['last', 'KeyZ', 'Last weapon', 'Weapons'],
   ['view', 'KeyV', 'First / third person', 'Game'], ['ultra', 'KeyU', 'Ultra graphics', 'Game'], ['sound', 'KeyK', 'Sound on / off', 'Game'], ['fps', 'F3', 'Frame rate', 'Game'],
   ['skip', 'Enter', 'Skip a line of talk', 'Game'], ['skipAll', 'Backspace', 'Skip the ride', 'Game'],
+  ['spectate', 'KeyJ', 'Spectator mode, in and out', 'Cheats'], ['slower', 'BracketLeft', 'Slow the game down', 'Cheats'], ['faster', 'BracketRight', 'Speed the game up', 'Cheats'], ['freeze', 'Backslash', 'Stop everyone else', 'Cheats'],
 ];
 
 const NAMES = { ShiftLeft: 'Shift', ShiftRight: 'Right Shift', AltLeft: 'Alt', AltRight: 'Right Alt', ControlLeft: 'Ctrl', ControlRight: 'Right Ctrl', MetaLeft: 'Cmd', Space: 'Space',
@@ -109,7 +110,7 @@ class Settings {
     const named = (def) => { const a = ACTIONS.find((x) => x[1] === def); return a ? this.keyName(this.key(a[0])) : this.keyName(def); };
     return String(text)
       .replace(/\bW A S D\b/g, ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(named).join(' '))
-      .replace(/(^|[\s·.?!])([BCEFGHILMNOPQRTUVXYZ])(?=\s{2,}| to | beside )/g, (all, lead, letter) => lead + named(`Key${letter}`));
+      .replace(/(^|[\s·.?!])([BCEFGHIJLMNOPQRTUVXYZ])(?=\s{2,}| to | beside )/g, (all, lead, letter) => lead + named(`Key${letter}`));
   }
 }
 

@@ -567,6 +567,7 @@ uniform highp float shTurn;
 // evenly spread noise, different in every picture: they add up, and it averages out
 #define shDither() fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * shTurn, vec2(0.06711056, 0.00583715))))
 bool shRoom = false;
+#define SH_BEHIND
 float shBehind = 0.0;
 vec3 shHere, shLow, shHigh, shMid;
 vec3 shBoxed(vec3 v) {

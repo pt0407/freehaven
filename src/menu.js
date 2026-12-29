@@ -91,6 +91,7 @@ const HOW = [
   ['Cars', 'Take any car. The headlight key goes round full, off and automatic. Stopped, open the car editor.'],
   ['Getting about', 'Rent a scooter, bike or skateboard from the pavement, book a Vrooma on your phone, or wave down a passing cab. Not from a highway.'],
   ['Weapons', 'Hold the weapon wheel, or press 1 to 0. Scroll to step through. Left button attacks, right button aims.'],
+  ['Cheats', 'In the Cheats app on your phone. Flight: jump, then Space again. Space goes up, crouch comes down, run goes fast. Spectator mode leaves your body where it stands. Time control slows, speeds up or stops the game.'],
   ['Empty hands', 'The right button gives the finger. Some people take it badly.'],
 ];
 

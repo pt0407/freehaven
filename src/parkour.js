@@ -170,8 +170,9 @@ export class Parkour {
 
   // came down on something: from how fast, and whether he was moving to roll with it
   landed(fall, moving) {
-    const p = this.player;
-    if (fall < 8.4) return;
+    const p = this.player, soft = p.soft;
+    p.soft = false;
+    if (soft || fall < 8.4) return;
     if (fall < 11.5 && moving > 2) {
       p.rolling = { t: 0, x: p.vel.x / moving, z: p.vel.z / moving };
       if (fall > 9.5) p.hurt((fall - 9.5) * 5, { part: 'leg_l', kind: 'force' });

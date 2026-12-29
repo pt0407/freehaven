@@ -47,6 +47,7 @@ import { Alley, LOT, BACKLOT } from './alley.js';
 import { Streets } from './streets.js';
 import { Roadside } from './street/index.js';
 import { Elevated } from './elevated.js';
+import { Cheats } from './cheats.js';
 import { Boroughs } from './boroughs.js';
 import { Landmarks } from './landmarks.js';
 import { stretch } from './scale.js';
@@ -293,6 +294,7 @@ class Game {
     for (const model of Object.values(this.arsenal.models)) model.traverse((o) => { for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) this.renderer.initTexture(v); });
     this.stills = new Stills(this);
     this.bag = new Bag(this);
+    this.cheats = new Cheats(this);
     this.wheel = new Wheel(this);
     this.guns = new Guns(this);
     this.holdup = new Holdup(this);
@@ -515,6 +517,7 @@ class Game {
     });
     addEventListener('mousedown', (e) => {
       if (!this.running || this.wheel.open || this.hud.big || this.phone.open || this.bag.open || this.booking.active) return;
+      if (this.cheats.ghost) { canvas.requestPointerLock?.()?.catch?.(() => {}); if (e.button === 0) this.cheats.click(); return; }
       if (!document.pointerLockElement) canvas.requestPointerLock?.()?.catch?.(() => {});
       // a click behind a man's back, knife in reach, is the quick strike
       if (e.button === 0 && !this.bodies.held && (this.ops.job ? this.ops.quick() : this.takedown.street('quick'))) return;
@@ -529,10 +532,11 @@ class Game {
     addEventListener('mousemove', (e) => {
       if (Math.abs(e.movementX) > 350 || Math.abs(e.movementY) > 350) return;   // a browser hiccup, not a hand
       if (this.wheel.open) this.wheel.move(e.movementX, e.movementY);
-      else if (document.pointerLockElement === canvas) this.player.look(e.movementX, e.movementY);
+      else if (document.pointerLockElement === canvas) (this.cheats.ghost ? this.cheats : this.player).look(e.movementX, e.movementY);
     });
     addEventListener('wheel', (e) => {
       if (!this.running || this.hud.big || this.phone.open || this.bag.open) return;
+      if (this.cheats.ghost) { this.cheats.wheel(e.deltaY); return; }
       // on to the next one he can actually take up
       const step = e.deltaY > 0 ? 1 : WEAPONS.length - 1;
       let i = this.player.weapon;
@@ -596,6 +600,7 @@ class Game {
   press(code) {
     const p = this.player;
     if (this.booking.active && code !== 'Escape' && code !== 'KeyK') { this.booking.key(code); return; }
+    if (this.cheats.press(code)) return;
     // in the back of a cab there is nothing to press but the talk
     if (p.riding && !['Enter', 'Backspace', 'Escape', 'KeyK', ...(this.taxi.riding ? ['KeyE', 'KeyO', 'KeyM'] : [])].includes(code) && !/^Digit/.test(code)) return;
     // no skipping the night, no sending for a car
@@ -1082,10 +1087,13 @@ class Game {
   }
 
   // the rivers and the sea: whoever goes in is put back on the bank
+  wet(at) { return !(this.world.deckAt(at.x, at.z) || this.spans?.on(at) || this.state.viaducts?.on(at) || !this.state.water(at.x, at.z)); }
+
   keepDry() {
     const p = this.player;
     const body = p.car || p;
-    if (this.world.deckAt(body.pos.x, body.pos.z) || this.spans?.on(body.pos) || this.state.viaducts?.on(body.pos) || !this.state.water(body.pos.x, body.pos.z)) {
+    if (p.away || this.cheats.flying) return;
+    if (!this.wet(body.pos)) {
       this.dry = body.pos.clone();
       return;
     }
@@ -1190,7 +1198,7 @@ class Game {
           if (his) this.struck(ped, killed, speed);
         }
       }
-      if (!p.car && !p.riding && !p.dead && !this.boarding.busy) {
+      if (!p.car && !p.riding && !p.dead && !p.away && !this.boarding.busy && speed * this.cheats.rest > 0.7) {
         const l = car.local(p.pos.x, p.pos.z);
         if (Math.abs(l.x) < wx && Math.abs(l.z) < wz && Math.abs(p.pos.y - car.pos.y) < 1.2) {
           p.hurt(speed * 3 * dt * 12);
@@ -1256,7 +1264,7 @@ class Game {
   indoors(dt, input = null) {
     const p = this.player, { town } = this;
     if (!town.busy) {
-      this.clock.update(dt);
+      this.clock.update(dt * this.cheats.rest * this.cheats.clock);
       town.update(dt);
       this.physics.step(dt, this);
       this.arsenal.update(dt);
@@ -1305,7 +1313,12 @@ class Game {
     const rate = this.bag.open ? 0.08 : this.wheel.open ? 0.22 : this.hitstop > 0 ? 0.15 : 1;
     this.hitstop = Math.max(0, (this.hitstop || 0) - real);
     pace.begin(this.look.ultra, real * 1000);
-    if (this.running) for (let i = this.trip.rate; i > 0; i--) this.step(this.trip.shot ? 1 / 60 : Math.min(0.05, real) * rate);
+    if (this.running) {
+      this.cheats.frame(real);
+      // sped up, a picture is made of more than one step, none of them too long
+      const long = this.trip.shot ? 1 / 60 : Math.min(0.05, real) * rate * this.cheats.speed, n = Math.max(this.trip.rate, Math.ceil(long / 0.05 - 0.01));
+      for (let i = n; i > 0; i--) this.step(this.trip.rate > 1 ? long : long / n);
+    }
     else if (this.menu.screen === 'title' && !this.town.room) {
       // the title screen looks slowly round the street he stands in
       this.orbit ??= this.player.camYaw;
@@ -1333,6 +1346,8 @@ class Game {
     if (this.hud.big) { this.hud.update(this.camera); return; }
     if (this.frames.busy || (this.trip.on && !this.trip.shot)) return;            // between two places: giga/frames.js, trip.js
     this.time += dt;
+    // what goes by for everyone else: less, when he has slowed or stopped them
+    const rest = dt * this.cheats.rest, away = !!this.player.away;
     const k = (c) => (this.keys.has(c) ? 1 : 0);
     const p = this.player;
     // time to serve and not in there: that is where he is
@@ -1356,7 +1371,9 @@ class Game {
     p.aimPoint.copy(this.camera.position).addScaledVector(dir, 25);
     // hands in the air: he is not going anywhere
     if (this.police.hands > 0 || this.capture.active || this.run?.busy || this.story.cine || this.story.dark || this.trip.on) Object.assign(input, { x: 0, y: 0, jump: false, fire: false, roll: false, sprint: false, aim: false });
-    this.elevated.step(dt);
+    if (away) Object.assign(input, { x: 0, y: 0, jump: false, fire: false, roll: false, sprint: false, aim: false });
+    this.cheats.steer(input);
+    this.elevated.step(rest);
     p.update(dt, input);
     this.elevated.toll(p);
     this.rides.drive(dt, input);
@@ -1364,63 +1381,64 @@ class Game {
     this.alley.update(dt);
     this.backlot.update(dt);
     const walkers = this.afoot();
-    const drive = this.tricks.steer(dt, p.dead || this.boarding.busy || this.trip.on ? null : { throttle: y, steer: x, hand: k('Space') });
+    const drive = this.tricks.steer(dt, p.dead || this.boarding.busy || this.trip.on ? null : away ? { throttle: 0, steer: 0, hand: 1 } : { throttle: y, steer: x, hand: k('Space') });
     if (this.town.room) { this.indoors(dt, input); return; }
     this.props(dt);
     // two steps for the cars, so fast ones do not pass through things
     // when he last had his foot on it, so a shunted car is not his doing
     if (p.car && drive?.throttle) p.car.gas = this.time;
-    this.traffic.update(dt);
-    this.fleet.update(dt / 2, p.at, drive, walkers);
-    this.fleet.update(dt / 2, p.at, drive, walkers);
+    this.traffic.update(rest);
+    this.fleet.update(rest / 2, p.at, drive, walkers, dt / 2);
+    this.fleet.update(rest / 2, p.at, drive, walkers, dt / 2);
     this.tricks.update(dt);
-    this.taxi.update(dt);
+    this.taxi.update(rest);
     this.keepDry();
-    this.physics.step(dt, this);
+    this.physics.step(rest, this);
     this.boarding.update(dt);
-    this.occupants.update(dt, this.camera);
-    this.damage.update(dt);
+    this.occupants.update(p.car ? dt : rest, this.camera);
+    this.damage.update(rest);
     this.arsenal.update(dt);
     this.guns.update(dt);
-    this.holdup.update(dt);
-    this.gore.update(dt);
+    this.holdup.update(rest);
+    this.gore.update(this.gore.held ? dt : rest);
     this.doing.update(dt);
-    this.runOver(dt);
-    this.crowd.update(dt, p.at, this.camera);
-    this.density.update(dt);
-    this.kerbside.update(dt);
-    this.accidents.update(dt);
-    this.arrests.update(dt);
-    this.crossfire.update(dt);
+    this.runOver(rest);
+    this.crowd.update(rest, p.at, this.camera);
+    this.density.update(rest, dt);
+    this.kerbside.update(rest);
+    this.accidents.update(rest);
+    this.arrests.update(rest);
+    this.crossfire.update(rest);
     this.bullets.update();
-    this.rides.update(dt, this.density.busy);
-    this.police.update(dt);
+    this.rides.update(rest, this.density.busy);
+    this.police.update(rest);
     this.capture.update(dt);
     if (this.police.hands > 0 && !p.car && !p.dead && !this.capture.active) surrender(p.person, p.yaw, this.police.hands);
-    this.jobs.update(dt);
-    this.story.update(dt);
-    if (!this.ops.field) this.pickups.update(dt);
+    // (nobody takes anything up, or gets to a job, by only looking)
+    if (!away) this.jobs.update(dt);
+    if (!away) this.story.update(dt);
+    if (!this.ops.field && !away) this.pickups.update(dt);
     // that night has no errands or street trouble, but the city is still out and about
     const night = this.story.inPrologue;
-    if (!night) this.life.update(dt);
+    if (!night) this.life.update(rest);
     this.town.update(dt);
-    this.ops.step(dt);
-    if (this.trunk()) { this.atBoot = true; this.hud.prompt('E   Change jacket'); }
+    this.ops.step(rest);
+    if (!away && this.trunk()) { this.atBoot = true; this.hud.prompt('E   Change jacket'); }
     else if (this.atBoot) { this.atBoot = false; this.hud.prompt(''); }
-    this.residents.update(dt);
+    this.residents.update(rest);
     // that night, and any job, is not the time for the city's errands
-    if (!night && !this.ops.field && !this.story.busy) this.routines.update(dt);
+    if (!night && !this.ops.field && !this.story.busy) this.routines.update(rest);
     else if (this.routines.all.length) this.routines.clear();
     this.famous.update(dt);
-    this.finds.update(dt);
+    if (!away) this.finds.update(dt);
     for (let i = this.burning.length - 1; i >= 0; i--) {
       const b = this.burning[i];
-      b.left -= dt;
+      b.left -= rest;
       this.fx.burning(b.car.pos.x + Math.sin(b.car.yaw) * b.car.halfL * 0.6, b.car.pos.y + 1, b.car.pos.z + Math.cos(b.car.yaw) * b.car.halfL * 0.6, dt);
       if (b.left <= 0) { this.burning.splice(i, 1); this.explode(b.car); }
     }
     for (const w of this.wrecks) {
-      w.age += dt;
+      w.age += rest;
       if (w.age < 20 && Math.random() < dt * 5) this.fx.smoke.emit(w.car.pos.x, w.car.pos.y + 1.1, w.car.pos.z, { vx: 0.4, vy: 1.4, life: 3, size: 1, grow: 1, color: 0x1a1918, alpha: 0.55 });
     }
     for (const car of this.fleet.cars) {
@@ -1459,7 +1477,8 @@ class Game {
       if (Math.abs(ratio - this.ratio) > 0.01) { this.ratio = ratio; this.look.resize(); }
     }
     this.sound.drive(p.car?.revs ? p.car.revs * 38 : p.car?.speed || 0, p.car?.revs || p.car?.throttle || 0, !!p.car, p.car?.feel.note, p.car && !p.car.revs ? p.car.chassis.rpm / p.car.chassis.spec.rpm : null);
-    this.fx.update(dt);
+    // a flash still goes out when time has stopped
+    this.fx.update(Math.max(rest, dt * 0.08));
     p.camera(dt, this.camera);
     this.story.frame(this.camera);
     this.taxi.frame(this.camera);
@@ -1469,36 +1488,38 @@ class Game {
     this.world.update(p.at, this.camera);
     this.world.venues?.update();
     // more of a frame goes to building when he is moving fast
+    const going = away ? this.cheats.going : p.car?.speed || this.cheats.going;
     this.world.buildings.update(p.at, pace.left(3));
-    this.roadside.update(p.at, p.car?.speed > 12 ? 4 : 2);
+    this.roadside.update(p.at, going > 12 ? 4 : 2);
     this.state.update(dt, p.at);
-    this.boroughs.update(p.at, pace.left(p.car?.speed > 12 ? 4 : 2.5));
+    this.boroughs.update(p.at, pace.left(going > 12 ? 4 : 2.5));
     if (this.homes) {
-      this.homes.update(dt, p.at, p.car?.speed > 14);
+      this.homes.update(dt, p.at, going > 14);
       this.woods.update(p.at, this.camera, pace.left(2));
       this.bridges.update(dt, p.at);
       this.viaducts.update(dt, p.at);
       this.spans.update(dt, p.at, pace.left(2));
       this.sights.update(dt, p.at, pace.left(2.5));
-      this.dressing.update(p.at, pace.left(p.car?.speed > 14 ? 2.5 : 1.6));
+      this.dressing.update(p.at, pace.left(going > 14 ? 2.5 : 1.6));
       TIDE.value += dt; TROPIC.value = tropic(this.player.pos.x + this.state.fx, this.player.pos.z + this.state.fz);
       this.frames.update(dt);
     }
     pace.run();
     this.landmarks.update(p.at, this.hud);
     this.fx.scale(this.look.dots, this.camera.fov);
-    this.clock.update(dt * (this.story.inPrologue ? 1 : settings.values.timeSpeed));
+    this.clock.update(rest * (this.story.inPrologue ? 1 : settings.values.timeSpeed) * this.cheats.clock);
     if (!this.story.inPrologue && settings.values.weather !== 'auto') this.weather.force = settings.values.weather;
     // the night of the prologue does not end while he takes his time
     if (this.story.inPrologue && this.clock.hour >= 1.5 && this.clock.hour < 22) this.clock.minutes = 90;
     this.look.hour(this.clock.hour);
-    this.weather.update(dt, this.camera);
+    this.weather.update(rest, this.camera);
     // darker between the walls, easing off toward the street
     const lane = this.backlot.staged ? this.backlot : this.alley;
     const deep = lane.staged ? lane.deep(p.at) : 0;
     if (deep) this.look.alley(deep);
     this.elevated.draw();
-    this.look.update(p.at);
+    // the shadows belong on the ground, however high he is
+    this.look.update(this.cheats.flying && !away ? this.cheats.under : p.at);
     this.phone.update(dt);
     this.extra.update(dt, p.at);
     this.hud.update(this.camera);

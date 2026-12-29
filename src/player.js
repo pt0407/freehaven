@@ -54,7 +54,8 @@ export class Player {
     this.aimPoint = new THREE.Vector3();
   }
 
-  get at() { return this.car ? this.car.pos : this.pos; }
+  // (`away`: he is looking round without his body, and that is where it all happens: cheats.js)
+  get at() { return this.away || (this.car ? this.car.pos : this.pos); }
 
   // the vest, as the rest of the game speaks of it
   get armor() { return this.vest ? this.vest.hp : 0; }
@@ -217,7 +218,7 @@ export class Player {
 
   // blow: { part, kind: bullet|blade|melee|force, weapon }
   hurt(damage, blow = {}) {
-    if (this.dead || this.game.phone?.cheats.health) return;
+    if (this.dead || this.away || this.game.phone?.cheats.health) return;
     this.calm = 0;
     const { part = 'belly', kind = 'force', weapon } = blow;
     const stopped = soak(this, part, kind, weapon, damage);
@@ -278,6 +279,7 @@ export class Player {
     const { world } = this.game;
     // the tumble only moves what is drawn: take it back before moving him
     if (this.drawn) { this.pos.x -= this.drawn.x; this.pos.y -= this.drawn.y; this.pos.z -= this.drawn.z; this.drawn = null; }
+    if (this.away) { if (!this.car) this.game.cheats.stand(dt); return; }
     this.shake = Math.max(0, this.shake - dt * 2.2);
     this.cooldown -= dt;
     this.kick = Math.max(0, this.kick - dt * 9);
@@ -347,6 +349,7 @@ export class Player {
       if (input.fire && this.cooldown <= 0) { this.cooldown = 0.3; this.game.doing.mouthful(); }
       if (input.sprint && this.deed) { this.deed.stop(false); this.deed = null; }
     } else if (input.fire && this.cooldown <= 0 && !this.reloading && !this.using) this.#attack(w, input);
+    if (this.game.cheats.flying) { this.game.cheats.fly(dt, input, w); this.#barge(); return; }
 
     // movement, relative to where the camera looks
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
@@ -565,6 +568,7 @@ export class Player {
   }
 
   camera(dt, camera) {
+    if (this.away) { this.game.cheats.view(camera); return; }
     this.#view(dt, camera);
     this.#down(dt, camera);
   }
@@ -584,7 +588,7 @@ export class Player {
     const a = this.aimBlend;
     const target = new THREE.Vector3().copy(this.at);
     // kerbs and steps are ridden over, not felt
-    if (this.eyeY == null || Math.abs(this.at.y - this.eyeY) > 2.5) this.eyeY = this.at.y;
+    if (this.eyeY == null || this.game.cheats.flying || Math.abs(this.at.y - this.eyeY) > 2.5) this.eyeY = this.at.y;
     this.eyeY += (this.at.y - this.eyeY) * damp(12, dt);
     target.y = this.eyeY;
     if (this.drawn) { target.x -= this.drawn.x; target.z -= this.drawn.z; target.y -= this.drawn.y; }
@@ -592,7 +596,8 @@ export class Player {
     target.x += -Math.cos(this.camYaw) * a * 0.62;
     target.z += Math.sin(this.camYaw) * a * 0.62;
     if (!car) target.y += a * 0.06;
-    const dist = (car ? 6.8 + car.speed * 0.045 + car.halfL * 0.4 : 4.0 - a * 2.5) * (a > 0.5 ? 1 : settings.values.camera);
+    const air = car ? 0 : this.game.cheats.going;
+    const dist = (car ? 6.8 + car.speed * 0.045 + car.halfL * 0.4 : 4.0 - a * 2.5 + Math.min(3.5, air * 0.07)) * (a > 0.5 ? 1 : settings.values.camera);
     const flat = Math.cos(this.camPitch);
     const back = new THREE.Vector3(-Math.sin(this.camYaw) * flat, Math.sin(this.camPitch), -Math.cos(this.camYaw) * flat);
     let free = Math.max(0.6, Math.min(dist, world.rayWalls(target, back, dist + 0.3) - 0.3));
@@ -620,7 +625,7 @@ export class Player {
       camera.rotation.y += (Math.random() - 0.5) * s;
     }
     const wide = settings.values.fov;
-    const fov = car ? wide + Math.min(22, Math.max(0, car.speed - 14) * 0.8) : wide - a * (wide - (AIM_FOV[WEAPONS[this.weapon].id] || 48));
+    const fov = car ? wide + Math.min(22, Math.max(0, car.speed - 14) * 0.8) : wide + Math.min(16, air * 0.26) - a * (wide - (AIM_FOV[WEAPONS[this.weapon].id] || 48));
     if (Math.abs(camera.fov - fov) > 0.05) {
       camera.fov += (fov - camera.fov) * damp(8, dt);
       camera.updateProjectionMatrix();
@@ -668,9 +673,12 @@ export class Player {
     if (car && this.idleLook > 1.2 && car.speed > 2) this.camYaw += wrap(car.yaw - this.camYaw) * damp(5, dt);
     this.person.root.updateMatrixWorld(true);
     this.person.bones.Head.getWorldPosition(camera.position);
-    camera.position.x += Math.sin(this.camYaw) * 0.09;
-    camera.position.z += Math.cos(this.camYaw) * 0.09;
-    camera.position.y += 0.07;
+    if (this.game.cheats.flying) this.game.cheats.eyes(camera.position);
+    else {
+      camera.position.x += Math.sin(this.camYaw) * 0.09;
+      camera.position.z += Math.cos(this.camYaw) * 0.09;
+      camera.position.y += 0.07;
+    }
     const pitch = car ? this.camPitch - 0.14 : this.camPitch, flat = Math.cos(pitch);
     camera.lookAt(camera.position.x + Math.sin(this.camYaw) * flat, camera.position.y - Math.sin(pitch), camera.position.z + Math.cos(this.camYaw) * flat);
     if (this.shake > 0) {

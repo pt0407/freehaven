@@ -1,6 +1,7 @@
 // The phone: O takes it out, the mouse or the number keys work it. Calls and
 // messages, a cab to where he stands, maps of the real places, the news, the
 // bank, food to the door, the weather, the camera and what he has done so far.
+import { settings } from './settings.js';
 import { TIERS } from './taxi.js';
 import { CAST, STORY } from './story.js';
 import * as THREE from 'three';
@@ -30,6 +31,7 @@ const CHEATS = [
   ['health', 'Never hurt'],
   ['ammo', 'Endless ammo'],
   ['cars', 'Any car for free'],
+  ['fly', 'Flight'],
 ];
 const GROUPS = [
   ['Restaurants', ['restaurant', 'fastfood']], ['Coffee and bakeries', ['cafe', 'bakery']], ['Bars', ['bar']],
@@ -314,8 +316,11 @@ export class Phone {
         return { title: titled(m.name), text: [`${titled(m.class)}  ·  ${Math.round(m.drive.top * 2.237)} mph  ·  ${m.drive.wheels.toUpperCase()}${m.electric ? '  ·  electric' : ''}`, tricks.length ? `Features: ${tricks.join(', ')}` : ''].filter(Boolean),
           choices: mine ? [['Bring it to me', '', () => this.#bring(kind, g.owned.find((o) => o.kind === kind)?.config)]] : [['Buy it', `$${cost.toLocaleString('en-US')}`, () => this.#buyCar(kind, cost)], ...(this.cheats.cars ? [['Take it for free', 'cheat', () => this.#bring(kind)]] : [])] };
       }
+      case 'Time': return { title: 'Time control', text: [`${settings.name('BracketLeft')}  slower     ${settings.name('BracketRight')}  faster     ${settings.name('Backslash')}  stop everyone else`], choices: g.cheats.rows() };
       case 'Cheats': return { title: 'Cheats', text: ['Tap to turn one on or off'], choices: [
         ...CHEATS.map(([id, name]) => [name, this.cheats[id] ? 'ON' : 'off', () => this.#cheat(id, name)]),
+        ['Spectator mode', 'J', () => { this.cheats.spectate = true; g.keep(); g.cheats.leave(); }],
+        ['Time control', '›', () => { this.cheats.time = true; g.keep(); this.go('Time'); }],
         ['Lose the police', '', () => { g.police.clear(); g.hud.toast('Nobody is looking for you'); }],
         ['$10,000', '', () => { this.why = 'Cheat'; g.money += 10000; g.sound.cash(); g.keep(); }],
       ] };
@@ -351,7 +356,8 @@ export class Phone {
     // what was only in his hand by leave of it is put away
     if (!this.cheats[id] && p.locked(p.weapon)) p.weapon = 0;
     if (id === 'health' && this.cheats[id]) { p.health = 100; p.bleeding = p.limp = p.armHurt = 0; }
-    g.hud.toast(`${name}: ${this.cheats[id] ? 'on' : 'off'}`);
+    if (id === 'fly' && !this.cheats.fly && g.cheats.flying) g.cheats.drop();
+    g.hud.toast(id === 'fly' && this.cheats.fly ? 'Flight: on. Press Space twice to take off' : `${name}: ${this.cheats[id] ? 'on' : 'off'}`);
     g.keep();
   }
 
@@ -370,7 +376,7 @@ export class Phone {
 
   #back() {
     if (this.page === 'call') this.hang();
-    else this.go({ near: 'Maps', thread: 'Messages', brands: 'Cars', models: 'brands', model: 'models', ride: 'Vrooma', where: 'home' }[this.page] || 'home');
+    else this.go({ near: 'Maps', thread: 'Messages', brands: 'Cars', models: 'brands', model: 'models', ride: 'Vrooma', where: 'home', Time: 'Cheats' }[this.page] || 'home');
   }
 
   draw() {
@@ -500,12 +506,12 @@ export class Phone {
       this.draw();
     }
     const at = p.at;
-    if (this.last) {
+    if (this.last && !p.away) {
       const step = Math.hypot(at.x - this.last.x, at.z - this.last.z);
       if (step < 4) this.stats[p.car ? 'driven' : 'walked'] += step;
     }
     (this.last ||= new THREE.Vector3()).copy(at);
-    if (this.way && Math.hypot(at.x - this.way.x, at.z - this.way.z) < (p.car ? 18 : 6)) {
+    if (this.way && !p.away && Math.hypot(at.x - this.way.x, at.z - this.way.z) < (p.car ? 18 : 6)) {
       g.hud.toast(`You are at ${this.way.name}`);
       this.way = null;
       this.draw();

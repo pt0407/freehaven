@@ -39,6 +39,10 @@ vKind = vec2(mod(kind.x, 1024.0), mod(kind.y, 8.0));
 
 const pick = (use, seed) => `floor(${FROM[use].toFixed(1)} + rnd(${seed}) * ${(MANY[use] - (use ? 0 : 1) - 0.01).toFixed(2)})`;
 export const LOOK = `
+// how far behind the pane it is: for the game's lighting (shade.js), and for nobody without it
+#ifndef SH_BEHIND
+float shBehind = 0.0;
+#endif
 uniform highp sampler2DArray rooms, plates;
 // how far in behind what the picture shows of it a thing goes on: the last bit of its depth
 float thick(vec2 at, int layer) { int d = int(texelFetch(rooms, ivec3(min(at * vec2(${WIDE.toFixed(1)}, ${HIGH.toFixed(1)}), vec2(${WIDE.toFixed(1)}, ${HIGH.toFixed(1)}) - 1.0), layer), 0).w * 255.0 + 0.5); return (d & 1) == 1 ? 0.85 : 0.2; }
