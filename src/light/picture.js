@@ -9,6 +9,7 @@
 // that needs few pixels: the dark corners, the glow of bright things and what the eye is used
 // to. `finish` sets the exposure and turns light into colours.
 import * as T from 'three';
+import { nearby } from '../near.js';
 import { across, capacity, down, most, moving, nobody, rows, shade, spread } from './motion.js';
 
 // the scene has a share of the width and height of the screen. every picture looks at
@@ -46,8 +47,8 @@ const boxes = `
 const samples = `
   // the tamed light of a sample. alpha: how far its neighbours are from it.
   layout(location = 0) out vec4 sampled;
-  // the way from here to its place in the last picture.
-  layout(location = 1) out highp vec2 way;
+  // the way from here to its place in the last picture, and how far the past may differ here if it is long known.
+  layout(location = 1) out highp vec4 way;
   uniform sampler2D light, corners, bright;
   uniform highp sampler2D depth, depthBefore;
   uniform highp vec4 frame;
@@ -75,6 +76,17 @@ const samples = `
     }
     return least;
   }
+  // whether everything the last picture shows around there is as far away. a road runs off, by so much from one sample to
+  // the next.
+  bool fitsAll(highp vec3 from, highp float w, highp float slope) {
+    ivec2 corner = ivec2(floor(from.xy / from.z * frame.xy + shiftBefore - .5));
+    highp float most = 0.;
+    for (int i = 0; i < 4; i++) {
+      highp float z = texelFetch(depthBefore, corner + ivec2(i & 1, i >> 1), 0).r;
+      most = max(most, abs((z / ends.x + (1. - z) / ends.y) * from.z / w - 1.));
+    }
+    return most < .008 + 1.6 * min(slope, .06);
+  }
   // how much light the copy leaves to a place of the street. where it shows something nearer, such as the dark underside
   // of a car that has gone on since, look around that.
   vec2 leftAt(vec2 at, highp float away) {
@@ -91,24 +103,27 @@ const samples = `
   void main() {
     highp vec2 texel = 1. / frame.xy, here = gl_FragCoord.xy * texel;
     // follow the nearest thing around the sample, so that its edge moves with it.
-    highp float near = beside(depth, 0, 0).r, z;
+    highp float near = beside(depth, 0, 0).r, z, mid = near, right = beside(depth, 1, 0).r, left = beside(depth, -1, 0).r, up = beside(depth, 0, 1).r, low = beside(depth, 0, -1).r;
     vec2 to = vec2(0.);
-    if ((z = beside(depth, 1, 0).r) > near) { near = z; to = vec2(1., 0.); }
-    if ((z = beside(depth, -1, 0).r) > near) { near = z; to = vec2(-1., 0.); }
-    if ((z = beside(depth, 0, 1).r) > near) { near = z; to = vec2(0., 1.); }
-    if ((z = beside(depth, 0, -1).r) > near) { near = z; to = vec2(0., -1.); }
+    if (right > near) { near = right; to = vec2(1., 0.); }
+    if (left > near) { near = left; to = vec2(-1., 0.); }
+    if (up > near) { near = up; to = vec2(0., 1.); }
+    if (low > near) { near = low; to = vec2(0., -1.); }
     highp vec4 place = vec4(here + (to - frame.zw) * texel, near, 1.);
-    highp vec3 was = (back * place).xyw, small = (copied * place).xyw, moved;
-    highp float w = (unlens * place).w;
+    highp vec3 stands = (back * place).xyw, was = stands, small = (copied * place).xyw, moved;
+    highp float w = (unlens * place).w, behind = texelFetch(light, ivec2(gl_FragCoord.xy + to), 0).a - 1.;
+    // what a pane shows lies farther off than the pane, and goes by more slowly.
+    if (behind > 0.) was = (back * vec4(place.xy, (w / (1. + behind) - 1. / ends.y) / (1. / ends.x - 1. / ends.y), 1.)).xyw;
     uvec4 riders = ridersAt(here, 0);
     // the box that it moves with, and whether that or the road here is dark because of a car.
     int on = -1;
-    bool dark = false, car = false;
+    bool dark = false, car = false, held = false;
     highp float fit = 0.;
     for (int i = 0; i < ${most} && listed(riders[i]); i++) {
       int row = int(riders[i] >> 1);
       highp vec3 at = ride(row, 0, place) / w;
       bool mine = within(at);
+      held = held || mine;
       // the darkness that a car makes on the road goes with the car.
       if (!mine && (dark || !darkens(at, riders[i]))) continue;
       highp vec3 rode = ride(row, 3, place);
@@ -168,7 +183,7 @@ const samples = `
       vec2 there = place.xy + age * (moved.xy / moved.z - place.xy);
       open = max(open + (on < 0 ? leftAt(there, (1. + age * (moved.z - 1.)) / w) : textureLod(corners, there, 0.).rg).g - 1., 0.);
     }
-    way = was.z > 0. ? was.xy / was.z - place.xy : vec2(9.);
+    way = vec4(was.z > 0. ? was.xy / was.z - place.xy : vec2(9.), 0., 0.);
     vec3 c = tame(beside(light, 0, 0), open);
     float most = max(max(apart(c, tame(beside(light, 1, 0), open)), apart(c, tame(beside(light, -1, 0), open))),
       max(apart(c, tame(beside(light, 0, 1), open)), apart(c, tame(beside(light, 0, -1), open))));
@@ -176,7 +191,13 @@ const samples = `
     // letter is right, as long as something as bright stands a little further away.
     // what stands still, and stood in the last picture just where it is now, is what the past says it is: a bar of a
     // window is thinner than a sample, and what the samples around it say of it changes from one picture to the next.
-    if (on < 0 && was.z > 0. && w < 400. && misfit(was, w) < .012) most = max(most, .3);
+    // so does a line on the road while the eye goes by. add asks whether that past is long known: beside a sleeve that
+    // swung by it is of the sleeve.
+    // where something else stood, the past has little to say (-1): of somebody who goes by, or of what they hid.
+    if (!held && was.z > 0.) {
+      highp float slope = abs(1. / ends.x - 1. / ends.y) / w * (min(abs(right - mid), abs(left - mid)) + min(abs(up - mid), abs(low - mid)));
+      way.z = fitsAll(stands, w, slope) ? smoothstep(6., 16., 1. / w) : -1.;
+    }
     if (car) {
       #define further(x, y) most = max(most, apart(c, tame(beside(light, x, y), open)))
       further(2, 0); further(-2, 0); further(0, 2); further(0, -2);
@@ -208,7 +229,8 @@ const gather = `
   void main() {
     highp vec2 at = gl_FragCoord.xy / size, here = at * frame.xy + frame.zw;
     vec4 now = textureLod(sampled, here / frame.xy, 0.);
-    highp vec2 go = texelFetch(way, ivec2(here), 0).xy, uv = at + go;
+    highp vec4 gone = texelFetch(way, ivec2(here), 0);
+    highp vec2 go = gone.xy, uv = at + go;
     vec2 d = fract(here) - .5;
     // a sample says most about the pixels beside it.
     float trust = exp(-3. * dot(d, d)), kept = 0., room = now.a * now.a;
@@ -216,8 +238,12 @@ const gather = `
     if (all(lessThan(abs(uv - .5), vec2(.5)))) {
       // a smooth place, such as most of the sky, has nothing to sharpen.
       go *= size;
-      vec4 last = room < .012 * now.g + 2e-4 || dot(go, go) < 1e-4 ? textureLod(past, uv, 0.) : remember(uv);
+      vec4 last = (room < .012 * now.g + 2e-4 && gone.z <= 0.) || dot(go, go) < 1e-4 ? textureLod(past, uv, 0.) : remember(uv);
       old = last.rgb * last.rgb;
+      // of a thin line far off, the past knows more than the samples of one picture. close by lines are wide, and
+      // shadows move.
+      float sure = max(gone.z, 0.) * smoothstep(.55, .85, last.a);
+      room = max(room, sure);
       kept = last.a * memory;
       // keep only what the samples around the pixel allow. what was far from them has
       // little to say: something else stood there.
@@ -225,7 +251,8 @@ const gather = `
       float far = peak(abs(off)) / (room * slack + .002);
       if (far > 1.) {
         old = now.rgb + off / far;
-        kept /= .8 + .2 * far;
+        kept /= mix(.8 + .2 * far, 1., sure);
+        if (gone.z < 0.) kept = min(kept, 1.2);
       }
     }
     float weight = kept + trust;
@@ -483,7 +510,7 @@ export class Picture {
     const drawn = (this.drawn = buffer(T.NearestFilter, { depthBuffer: true, depthTexture: depths[0] }));
     const arranged = (this.arranged = buffer(T.LinearFilter, { count: 2, type: undefined })), [sampled, way] = arranged.textures;
     sampled.internalFormat = 'SRGB8_ALPHA8';
-    Object.assign(way, { format: T.RGFormat, type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
+    Object.assign(way, { format: T.RGBAFormat, type: T.HalfFloatType, minFilter: T.NearestFilter, magFilter: T.NearestFilter });
     this.history = [0, 1].map(() => buffer(T.LinearFilter, tenBits));
     this.copies = [0, 1].map(() => {
       const target = buffer(T.LinearFilter, { count: 2, type: undefined }), [bright, corners] = target.textures;
@@ -620,7 +647,9 @@ export class Picture {
     this.depth.value = drawn.depthTexture = depths[k];
     given.depthBefore.value = depths[1 - k];
     renderer.setRenderTarget(drawn);
+    nearby(camera);
     renderer.render(scene, camera);
+    nearby(null);
     elements[8] += (2 * x) / w;
     elements[9] += (2 * y) / h;
     renderer.shadowMap.autoUpdate = false;

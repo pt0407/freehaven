@@ -14,7 +14,7 @@ export const moving = {
   count: 0,
   // for each box twelve numbers for this frame and twelve for the last one: its three
   // half axes and, in every fourth place, its centre.
-  boxes: new Float32Array(capacity * 24),
+  boxes: new Float64Array(capacity * 24),
   // whose box it is: whether it is the own car, and its place in this frame, in the last one and in the one before that.
   things: [],
   // whether it is as wide and as long as a car.

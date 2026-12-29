@@ -82,6 +82,7 @@ vFace = normalize(mat3(modelMatrix) * normal);`);
 {
   float seed = vKind.x, use = vKind.y;
   vec3 seen = roomSeen(normalize(vSpot - cameraPosition), normalize(vFace), vAt2, vPane, vKind, vRoom);
+  shBehind /= max(length(vSpot - cameraPosition), 0.5);
   vec2 w = vAt2 / vPane.xy;
   // blinds pulled part of the way down, or curtains to either side
   float dress = rnd(seed + 8.0);
@@ -90,6 +91,7 @@ vFace = normalize(mat3(modelMatrix) * normal);`);
     if (dress < 0.34) covered = step(1.0 - (0.2 + rnd(seed + 9.0) * 0.75), w.y) * (0.82 + 0.18 * step(0.35, fract(vAt2.y * 16.0)));
     else if (dress < 0.62) covered = step(min(w.x, 1.0 - w.x), 0.1 + rnd(seed + 9.0) * 0.2) * (0.8 + 0.2 * sin(w.x * 70.0));
     if (covered > 0.0) {
+      shBehind = 0.0;
       vec3 cloth = mix(vec3(0.78, 0.74, 0.64), vec3(0.25 + rnd(seed + 10.0) * 0.5, 0.22 + rnd(seed + 11.0) * 0.3, 0.3), step(0.34, dress));
       seen = mix(seen, cloth * covered * 0.8, step(0.01, covered));
     }
@@ -110,14 +112,14 @@ vFace = normalize(mat3(modelMatrix) * normal);`);
     vec2 cell = floor(vAt2 * 4.0);
     seen = 0.15 + 0.75 * vec3(rnd(cell.x + cell.y * 7.0), rnd(cell.x * 3.0 + cell.y), rnd(cell.x + cell.y * 13.0 + 2.0));
     seen *= step(0.06, fract(vAt2.x * 4.0)) * step(0.06, fract(vAt2.y * 4.0));
-    on = 0.8; bulb = vec3(1.0);
+    on = 0.8; bulb = vec3(1.0); shBehind = 0.0;
   }
   // by day a room is far darker than the street in front of it; a shop by the glass is lit to be seen
   totalEmissiveRadiance += seen * mix(vec3(1.0), bulb, night) * (day * (use > 0.5 && use < 1.5 ? 0.4 : use > 2.5 ? 0.24 : use > 1.5 ? 0.13 : 0.13) + night * on * (use > 0.5 && use < 1.5 ? 0.62 : use > 1.5 ? 0.42 : 0.5) + night * 0.012);
   diffuseColor.rgb *= 1.0 - covered * 0.6;
 }`);
   };
-  material.customProgramCacheKey = () => 'bld-glass-3';
+  material.customProgramCacheKey = () => 'bld-glass-4';
   return material;
 }
 

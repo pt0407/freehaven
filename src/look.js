@@ -11,7 +11,7 @@ import { NIGHT } from './world.js';
 import { awake } from './bldgen/materials.js';
 import { settings } from './settings.js';
 import { Picture } from './light/picture.js';
-import { follow } from './light/motion.js';
+import { capacity, follow, moving } from './light/motion.js';
 import { Beams } from './beams.js';
 import { Lantern } from './lantern.js';
 import { Mirrors } from './mirrors.js';
@@ -26,6 +26,24 @@ const smooth = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a
 const mix = (a, b, k) => a + (b - a) * k;
 const CLEAR = { sun: 1, fog: 1, sky: 1, rain: 0, cover: 0, snow: 0 };
 const put3 = (row, r, g, b) => set(row, r, g, b), scale3 = (row, k) => { for (let i = row * 4; i < row * 4 + 3; i++) AIR[i] *= k; };
+// the parts of a body: from which joint to which, how thick, and how far it goes on past the end, in metres
+const PARTS = [['Pelvis', null, 0.19, 0.1], ['Spine1', 'Neck', 0.2, 0.06], ['Head', null, 0.15, 0.16], ...['L', 'R'].flatMap((s) => [
+  [`${s}_UpperArm`, `${s}_Forearm`, 0.085, 0.02], [`${s}_Forearm`, `${s}_Hand`, 0.075, 0.2], [`${s}_Thigh`, `${s}_Calf`, 0.115, 0.03], [`${s}_Calf`, `${s}_Foot`, 0.1, 0.12]])];
+const FLAT = [0.42, 0.98, 0.42], RODE = [0, 0.95, 0], RIDES = [0.45, 0.98, 0.95], UNDER = [0.35, 0.98, 0.95];
+const mid3 = [0, 0, 0], half3 = [0, 0, 0];
+function limbs(person) {
+  if (!person?.bones?.Head || person.root.visible === false) return false;
+  person.root.updateMatrixWorld(true);
+  for (const [name, end, thick, past] of PARTS) {
+    const bone = person.bones[name], next = person.bones[end];
+    if (!bone || (end && !next)) continue;
+    // a joint's own x runs along the limb; the bones may have a measure of their own
+    const e = bone.matrixWorld.elements, k = 1 / (Math.hypot(e[0], e[1], e[2]) || 1), long = next ? next.position.length() : 0, from = next ? -0.04 * k : -thick * k, to = long + (next ? past : thick) * k;
+    mid3[0] = (from + to) / 2 + (next ? 0 : (past - thick) * 0.5 * k); half3[0] = (to - from) / 2; half3[1] = half3[2] = thick * k;
+    follow(bone, bone.matrixWorld, mid3, half3);
+  }
+  return true;
+}
 const where = new THREE.Matrix4(), CAR = [0, 0.88, 0], MAN = [0, 0.99, 0], MANS = [0.5, 0.95, 0.5], size3 = [0, 0, 0];
 // the picture is laid out finer than the scene is drawn: a few pictures add up to it
 export const FINER = 0.8;
@@ -363,7 +381,6 @@ export class Look {
   #movers() {
     const { fleet, player, crowd, camera } = this.game, eye = camera.position;
     for (const car of fleet.cars) {
-      if (car.type === 'parked' && car !== player.car) continue;
       if (car.pos.distanceToSquared(eye) > 150 * 150) continue;
       (car.userData ||= {}).own = car === player.car;
       size3[0] = car.halfW + 0.12; size3[1] = 0.84; size3[2] = car.halfL + 0.12;
@@ -371,8 +388,20 @@ export class Look {
       follow(car, where.makeRotationY(car.yaw).setPosition(car.pos), CAR, size3);
     }
     const man = (o, pos, yaw) => { if (pos.distanceToSquared(eye) < 60 * 60) follow(o, where.makeRotationY(yaw).setPosition(pos), MAN, MANS); };
-    if (!player.car) man(player, player.pos, player.yaw || 0);
-    for (const ped of crowd.peds) if (!ped.ragdoll) man(ped, ped.pos, ped.person?.root.rotation.y || 0);
+    // close by, an arm goes its own way and not the body's
+    if (!player.car && !limbs(player.person)) man(player, player.pos, player.yaw || 0);
+    let whole = 5;
+    for (const ped of crowd.peds) if (!ped.ragdoll && !(whole > 0 && ped.pos.distanceToSquared(eye) < 200 && limbs(ped.person) && whole--)) man(ped, ped.pos, ped.person?.root.rotation.y || 0);
+    const { rides } = this.game;
+    const wheeled = (o, group, yaw, half) => { if (group.position.distanceToSquared(eye) < 80 * 80) follow(o, where.makeRotationY(yaw).setPosition(group.position), RODE, half); };
+    for (const r of rides?.riders || []) wheeled(r, r.group, r.yaw, RIDES);
+    if (rides?.on) wheeled(rides.on, rides.on.group, rides.on.yaw, UNDER);
+    // the crowd farther off, as far as there is room for it
+    const walkers = this.game.density?.walkers, e = camera.matrixWorld.elements;
+    for (let i = 0; walkers && i < walkers.length && moving.count < capacity - 8; i++) {
+      const w = walkers[i], x = w.x - eye.x, z = w.z - eye.z, d = x * x + z * z;
+      if (d < 90 * 90 && -(x * e[8] + z * e[10]) > 0.4 * Math.sqrt(d)) follow(w, where.makeTranslation(w.x, w.y, w.z), MAN, FLAT);
+    }
   }
 
   // the cars and the people nearest to the eye: hardly any light gets under them

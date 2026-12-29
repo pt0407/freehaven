@@ -15,6 +15,7 @@
 // makes colours of it for the screen. Lengths are metres.
 import * as THREE from 'three';
 import { hazeHeight, mistHeight } from './light/atmosphere.js';
+import { near, nearView } from './near.js';
 
 const N = 24;
 export const AIR = new Float32Array(N * 4);
@@ -78,6 +79,8 @@ export const SHARED = {
   // thing in it is (light/picture.js); what brings a place onto it; and where the cars
   // near by were when it was taken
   shTurn: { value: 0 },
+  // a round spot near the eye to measure from: near.js
+  shNear: near, shNearView: nearView,
   // where the nearest cars stand, eight numbers each, and the nearest people
   shCars: { value: new Float32Array(64).fill(1e6) }, shFeet: { value: new Float32Array(30).fill(1e6) },
   // up to three buildings out in the open that he can walk into, and what their lamps give (prisons)
@@ -141,7 +144,21 @@ const swap = (name, from, to) => {
 
 // ---- haze ----
 
-chunk.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vRay;\n#endif';
+chunk.fog_pars_vertex = '#ifdef USE_FOG\n varying vec3 vRay;\n uniform highp vec4 shNear;\n uniform highp mat4 shNearView;\n#endif';
+// what stands in the world by its own numbers is measured from near by: near.js
+swap('project_vertex', 'mvPosition = modelViewMatrix * mvPosition;', `
+#ifdef USE_FOG
+if ( shNear.w > 0.5 && modelMatrix == mat4( 1.0 ) ) {
+	#if defined( USE_BATCHING )
+		mvPosition = shNearView * vec4( mat3( batchingMatrix ) * transformed + ( batchingMatrix[ 3 ].xyz - vec3( shNear.x, 0.0, shNear.z ) ), 1.0 );
+	#elif defined( USE_INSTANCING )
+		mvPosition = shNearView * vec4( mat3( instanceMatrix ) * transformed + ( instanceMatrix[ 3 ].xyz - vec3( shNear.x, 0.0, shNear.z ) ), 1.0 );
+	#else
+		mvPosition = shNearView * vec4( transformed - vec3( shNear.x, 0.0, shNear.z ), 1.0 );
+	#endif
+} else
+#endif
+mvPosition = modelViewMatrix * mvPosition;`);
 chunk.fog_vertex = '#ifdef USE_FOG\n vRay = mvPosition.xyz * mat3( viewMatrix );\n#endif';
 chunk.fog_pars_fragment = `#ifdef USE_FOG
 varying vec3 vRay;
@@ -277,6 +294,8 @@ ${chunk.tonemapping_fragment}`;
 chunk.opaque_fragment = `${chunk.opaque_fragment}
 #if defined( USE_FOG ) && defined( OPAQUE ) && defined( STANDARD )
  gl_FragColor.a = 1.0 - clamp( dot( reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular, vec3( 1.0 ) ) / max( dot( outgoingLight, vec3( 1.0 ) ), 1e-5 ), 0.0, 1.0 );
+ // or, of a room painted behind a pane, how much farther off than the pane it is: it moves as that does
+ if ( shBehind > 0.0 ) gl_FragColor.a = 1.0 + shBehind;
 #endif`;
 
 // ---- rain and snow on what faces up ----
@@ -548,6 +567,7 @@ uniform highp float shTurn;
 // evenly spread noise, different in every picture: they add up, and it averages out
 #define shDither() fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * shTurn, vec2(0.06711056, 0.00583715))))
 bool shRoom = false;
+float shBehind = 0.0;
 vec3 shHere, shLow, shHigh, shMid;
 vec3 shBoxed(vec3 v) {
   vec3 a = (shHigh - shHere) / v, b = (shLow - shHere) / v, far = max(a, b);

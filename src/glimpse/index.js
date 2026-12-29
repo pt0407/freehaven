@@ -68,7 +68,7 @@ vec3 roomSeen(vec3 ray, vec3 n, vec2 at, vec4 pane, vec2 kind, vec3 told) {
   float lod = clamp(log2(max(max(size.x, size.y), 1e-4)), 0.0, 6.0);
   #define PLACE(a) (0.5 + (p - 0.5 - m) * (1.0 - 0.5 * (a)) + m)
   #define METRES(a) (deep * (a) / (2.0 - (a)))
-  vec3 c;
+  vec3 c; float hit = last;
   if (lod > 2.6) c = textureLod(rooms, vec3(PLACE(last), layer), lod).rgb;
   else {
     // A thing is taken to be a hand's length thick: a sight line that passes
@@ -78,7 +78,7 @@ vec3 roomSeen(vec3 ray, vec3 n, vec2 at, vec4 pane, vec2 kind, vec3 told) {
     #define DEEP(a) texelFetch(rooms, ivec3(min(PLACE(a) * big, big - 1.0), who), lv).w
     #define UNDER(a) texelFetch(plates, ivec3(min(PLACE(a) * small, small - 1.0), who), l2).w
     // a step goes no farther across the picture than the arm of a chair is wide
-    vec2 over = abs(p - 0.5 - m) * 0.5 * last; float across = max(over.x, over.y), steps = lod < 1.0 ? clamp(ceil(across * 70.0), 10.0, 44.0) : clamp(ceil(across * 26.0), 6.0, 14.0), hit = -1.0, was = 0.0;
+    vec2 over = abs(p - 0.5 - m) * 0.5 * last; float across = max(over.x, over.y), steps = lod < 1.0 ? clamp(ceil(across * 70.0), 10.0, 44.0) : clamp(ceil(across * 26.0), 6.0, 14.0), was = 0.0; hit = -1.0;
     for (float i = 1.0; i <= steps; i += 1.0) {
       float a = last * i / steps, s = DEEP(a);
       if (s > a) { was = a; continue; }
@@ -100,6 +100,7 @@ vec3 roomSeen(vec3 ray, vec3 n, vec2 at, vec4 pane, vec2 kind, vec3 told) {
       c = textureLod(plates, vec3(PLACE(hit), layer), max(0.0, lod - 1.0)).rgb;
     }
   }
+  shBehind = METRES(hit) / d.z;
   // no two flats papered quite alike
   if (use < 0.5) c *= 0.82 + 0.36 * vec3(rnd(seed + 22.0), rnd(seed + 23.0), rnd(seed + 24.0));
   return c;
