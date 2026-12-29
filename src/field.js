@@ -473,7 +473,7 @@ export class Lamps {
     const wet = steady ? AIR[7] : 0;
     this.streaks.visible = level > 0 && wet > 0.05;
     STREAK.uniforms.strength.value = wet * wet * (this.game.look?.ultra ? 0.45 : 1.1);      // (Ultra has real reflections as well)
-    FLARE.uniforms.haze.value = steady ? Math.min(1, Math.max(0, AIR[19] * 1700 - 1.2) * 0.12) : 0;
+    FLARE.uniforms.haze.value = steady ? this.game.look?.haze || 0 : 0;
     if (!level) { this.near.n = 0; return; }
     const u = SPLAT.uniforms, k = steady ? night : 0;
 

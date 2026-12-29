@@ -182,6 +182,16 @@ export class Nav {
     return edge.oneway ? (right - left) / 2 + (i - (n - 1) / 2) * apart : 1.2 + apart / 2 + i * apart;
   }
 
+  // where a car goes next: down its own list of streets if it has been given one
+  onward(car, straight = 0.75) {
+    if (car.plan) {
+      const i = car.plan.findIndex((q) => q.edge === car.edge && q.dir === car.dir), step = car.plan[i + 1];
+      if (i >= 0 && step && this.edges.has(step.edge)) return step;
+      car.astray = i < 0;
+    }
+    return this.next(car.edge, car.dir, true, straight);
+  }
+
   // somewhere to go from the end of an edge
   // `straight` is how often whoever it is carries on the way they were going
   next(edge, dir, forCars = true, straight = 0) {
@@ -293,7 +303,7 @@ export class Nav {
   // `legal` keeps to the direction of one-way streets, as a driver must (the
   // street data has small gaps, so against the arrows is dear, not impossible). `yaw`
   // is which way a car is already pointing, so it is not told to turn round
-  route(from, to, ok = (e) => e.drive || e.service, { legal = false, yaw = null } = {}) {
+  route(from, to, ok = (e) => e.drive || e.service, { legal = false, yaw = null, turn = 90, arrive = 0 } = {}) {
     let a = this.nearest(from.x, from.z, ok);
     const b = this.nearest(to.x, to.z, ok);
     if (!a || !b) return Object.assign([[to.x, to.z]], { lost: true });
@@ -302,7 +312,7 @@ export class Nav {
     const dear = (e, dir) => (dir < 0 && forward(e) ? 60 : 1);
     const done_ = (way) => Object.assign(way, { start: [a.x, a.z] });
     // on the same block, and ahead: straight along it, not out to a corner and back
-    if (a.edge === b.edge && !(forward(a.edge) && b.s < a.s - 1)) {
+    if (a.edge === b.edge && !(forward(a.edge) && b.s < a.s - 1) && !(arrive && (b.s - a.s) * arrive < 1)) {
       return Object.assign(done_([...this.#between(a.edge, a.s, b.s), [b.x, b.z], [to.x, to.z]]), { steps: [{ edge: a.edge, dir: b.s < a.s ? -1 : 1 }], from: a, to: b });
     }
     const cost = new Map(), came = new Map(), done = new Set();
@@ -332,9 +342,10 @@ export class Nav {
     // turning round costs: worth it only if it saves a fair distance
     const fx = Math.sin(yaw ?? 0), fz = Math.cos(yaw ?? 0);
     const turning = yaw == null ? 0 : fx * a.fx + fz * a.fz;
-    push(a.edge.a, a.s * dear(a.edge, -1) + (turning > 0.5 ? (forward(a.edge) ? 4000 : 90) : 0), null);
-    push(a.edge.b, a.edge.len - a.s + (turning < -0.5 ? 90 : 0), null);
-    const goals = [b.edge.a, b.edge.b];
+    push(a.edge.a, a.s * dear(a.edge, -1) + (turning > 0.5 ? (forward(a.edge) ? 4000 : turn) : 0), null);
+    push(a.edge.b, a.edge.len - a.s + (turning < -0.5 ? turn : 0), null);
+    // (`arrive`: which way along the last street he has to come, to stop on the right side of it)
+    const goals = arrive ? [arrive > 0 ? b.edge.a : b.edge.b] : [b.edge.a, b.edge.b];
     while (heap.length && done.size < 12000 && !goals.every((n) => done.has(n))) {
       const node = pop();
       if (done.has(node)) continue;

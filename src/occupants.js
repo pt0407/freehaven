@@ -1,6 +1,8 @@
 // The people in the cars. Those close enough to be seen are the same scanned
 // people who walk the streets, sat with their hands on the wheel; any of them
 // can climb out, be hauled out or be thrown out.
+import { FLEET } from './cargen/index.js';
+import { curl, setHand, WRAP } from './holds.js';
 import * as THREE from 'three';
 import { GetUp } from './ragdoll.js';
 import { pick } from './util.js';
@@ -40,28 +42,27 @@ export function seatPose(person, car, seat, w = 1, steer = 0) {
   if (person.bones.Spine) person.point('Spine', 'Spine1', way(0, Math.cos(lean * 0.9), -Math.sin(lean * 0.9)), w);
   person.point('Spine1', 'Spine2', way(0, Math.cos(lean), -Math.sin(lean)), w);
   person.point('Neck', 'Head', way(0, 1, 0.12), w);
-  const low = seat.y < 0.48;
+  const low = seat.y < 0.48, bound = !seat.driver && person.body?.cuffs;
   for (const [hand, s] of [['L', 1], ['R', -1]]) {
     person.point(`${hand}_Thigh`, `${hand}_Calf`, way(s * 0.12, low ? 0.2 : 0.05, 1), w);
     person.point(`${hand}_Calf`, `${hand}_Foot`, way(s * 0.02, low ? -0.3 : -0.85, low ? 1 : 0.45), w);
     if (seat.driver) {
       const wheel = car.rig.t.seats.wheel;
       // the hands go round with the wheel
-      const turn = s * 1.35 + steer * 1.1;
-      to.set(wheel[0] + Math.sin(turn) * 0.17, wheel[1] + Math.cos(turn) * 0.13 + 0.02, wheel[2] - 0.03);
-      body.localToWorld(to);
-      // two bones to the rim: the elbow drops down and out by as much as the reach leaves over
-      const arm = person.bones[`${hand}_UpperArm`], fore = person.bones[`${hand}_Forearm`];
-      person.bones[`${hand}_Hand`].getWorldPosition(wrist);
-      fore.getWorldPosition(elbow);
-      arm.getWorldPosition(v);
-      const a = v.distanceTo(elbow), b = elbow.distanceTo(wrist), rim = to.clone(), aim = to.sub(v).clone(), d = Math.min(aim.length(), (a + b) * 0.995);
-      aim.normalize();
-      const down = way(s * 0.45, -1, 0), bend = Math.acos(Math.max(-1, Math.min(1, (a * a + d * d - b * b) / (2 * a * d))));
-      down.addScaledVector(aim, -down.dot(aim)).normalize();
-      person.point(`${hand}_UpperArm`, `${hand}_Forearm`, aim.clone().multiplyScalar(Math.cos(bend)).addScaledVector(down, Math.sin(bend)), w);
-      fore.getWorldPosition(elbow);
-      person.point(`${hand}_Forearm`, `${hand}_Hand`, rim.sub(elbow).normalize(), w);
+      const round = car.helm ?? -steer * 1.1, turn = s * 1.35 + 1.3 * Math.tanh(round / 1.3), high = Math.cos(turn) * 0.172;
+      // the heel of the hand on the driver's side of the rim, the fingers over it and closed
+      const out = way(Math.sin(turn), Math.cos(turn) * 0.94, -Math.cos(turn) * 0.34), on = way(0, 0.34, 0.94);
+      to.set(wheel[0] + Math.sin(turn) * 0.172, wheel[1] + high * 0.94, wheel[2] - high * 0.34);
+      // over the top the back of the hand faces him, the wrist below the rim: at the sides it is the heel that rests on it
+      const top = THREE.MathUtils.smoothstep(Math.cos(turn), 0.3, 0.8);
+      body.localToWorld(to).addScaledVector(on, -0.062 - 0.016 * top).addScaledVector(out, 0.022 - 0.05 * top);
+      const reach = on.clone().multiplyScalar(0.8 + 0.04 * top).addScaledVector(out, -0.35 + 0.83 * top).normalize();
+      setHand(person, hand, to, reach, out.clone().multiplyScalar(-1 + 0.18 * top).addScaledVector(on, 0.48 * top).normalize(), way(s * (0.5 + 0.5 * top), -1, -0.15), w);
+      curl(person, hand, WRAP, w);
+    } else if (bound) {
+      // cuffed: both arms behind
+      person.point(`${hand}_UpperArm`, `${hand}_Forearm`, way(s * 0.3, -1, -0.42), w);
+      person.point(`${hand}_Forearm`, `${hand}_Hand`, way(-s * 0.62, -0.72, -0.3), w);
     } else {
       person.point(`${hand}_UpperArm`, `${hand}_Forearm`, way(s * 0.12, -1, 0.15), w);
       person.point(`${hand}_Forearm`, `${hand}_Hand`, way(-s * 0.2, -0.25, 1), w);
@@ -84,9 +85,12 @@ export class Occupants {
     const cop = car.type === 'police';
     const add = (seat) => car.riders.push({ seat, name: pick(cop ? ROLES.police : ROLES.civilian), tint: null, person: null });
     const rows = car.rig.t.seats.rearZ != null;
-    add('driver');
+    if (!car.auto) add('driver');
     if (car.kind === 'transit') { for (const k of [0, 1, 3]) add(`rear${k}`); }
-    else if (car.kind === 'taxi') { if (rows && Math.random() < 0.45) add(Math.random() < 0.5 ? 'rear0' : 'rear1'); }
+    else if (FLEET[car.kind]?.cab) {
+      // a fare in the back, sometimes a pair; with no driver there is nobody at all in many of them
+      if (Math.random() < 0.45) { const [a, b] = rows ? ['rear1', 'rear0'] : ['passenger', 'driver']; add(a); if (Math.random() < 0.35) add(b); }
+    }
     else {
       if (Math.random() < (cop ? 0.7 : 0.3)) add('passenger');
       if (rows && !cop && Math.random() < 0.1) add('rear1');
@@ -120,6 +124,7 @@ export class Occupants {
     const person = rider.person;
     if (!person) return;
     rider.person = null;
+    person.body?.empty();
     person.root.removeFromParent();
     if (!this.pool.has(person.key)) this.pool.set(person.key, []);
     this.pool.get(person.key).push(person);

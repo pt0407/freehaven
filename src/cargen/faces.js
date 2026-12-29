@@ -165,6 +165,29 @@ export const NOSES = {
     panels: [{ middle: true, shape: [[0, 0.33], [1.2, 0.33], [1.2, 0.0], [0, 0.0]], look: 'plastic', out: 0.002, round: 0.01, under: true }],
     gaps: [[[0, 0.9], [0.5, 0.86]]],
   }),
+  // the old cab: an egg crate of chrome between two pairs of round lamps, and a girder of a bumper
+  kingsway: () => ({
+    profile: [[-0.1, -0.03], [0.08, 0], [0.16, 0.08], [0.36, 0.09], [0.42, 0.01], [0.9, -0.01], [1.08, -0.03]], plate: 0,
+    rounds: [[0.79, 0.73, 0.074, {}], [0.585, 0.73, 0.064, {}], [0.69, 0.49, 0.034, { proud: 0.014 }]],
+    holes: [{ middle: true, shape: [[0, 0.86], [0.46, 0.86], [0.46, 0.5], [0, 0.5]], fill: 'crate', gap: 0.045, finish: chrome, frame: chrome, border: 0.02, deep: 0.04 }],
+    panels: [{ middle: true, shape: [[0, 0.38], [1.2, 0.38], [1.2, 0.14], [0, 0.14]], look: 'chrome', out: 0.05, round: 0.03 }],
+    strips: [{ path: [[0.52, 0.88], [1, 0.88]], proud: 0.012, wide: 0.014 }],
+  }),
+  // one line of light from side to side over a plain face
+  halo: () => ({
+    profile: SPORT, plate: 0,
+    lamps: [{ shape: [[0.58, 0.68], [0.6, 0.78], [1, 0.87], [1.55, 0.95], [1.4, 0.82], [0.96, 0.71]], round: 0.01, guides: [[[0.59, 0.735], [1, 0.8], [1.45, 0.895]]], tiles: [[0.64, 0.7, 0.9, 0.73, 3]], wide: 0.018, deep: 0.045 }],
+    strips: [{ middle: true, path: [[-0.6, 0.735], [0.6, 0.735]], look: 'head', wide: 0.016, out: 0.006, show: true }],
+    holes: [{ middle: true, shape: [[0, 0.26], [0.6, 0.26], [0.7, 0.12], [0, 0.11]], fill: 'slats', gap: 0.03, wide: 0.012 }],
+    panels: [{ middle: true, shape: [[0, 0.09], [0.86, 0.11], [0.93, 0.03], [0, 0]], look: 'gloss', out: 0.012 }],
+  }),
+  // the same at both ends: a dark band with the lamps standing at its corners
+  pod: () => ({
+    profile: [[-0.1, -0.03], [0.04, 0.02], [0.2, 0.034], [0.5, 0.03], [0.8, 0.012], [1.05, -0.03]], plate: 0.22,
+    lamps: [{ shape: [[0.66, 0.6], [0.66, 0.74], [0.98, 0.8], [1.32, 0.82], [1.28, 0.36], [1.02, 0.34], [0.94, 0.58]], round: 0.02, guides: [[[0.68, 0.67], [0.98, 0.7], [1.1, 0.68], [1.14, 0.42]]], tiles: [[0.7, 0.62, 0.92, 0.645, 3]], wide: 0.024, deep: 0.05 }],
+    panels: [{ middle: true, shape: [[0, 0.76], [0.65, 0.745], [0.65, 0.58], [0, 0.56]], look: 'gloss', out: 0.006, round: 0.02 }, { middle: true, shape: [[0, 0.1], [0.9, 0.12], [0.96, 0], [0, -0.02]], look: 'plastic', out: 0.012 }],
+    strips: [{ middle: true, path: [[-0.6, 0.665], [0.6, 0.665]], look: 'head', wide: 0.01, out: 0.01, show: true }],
+  }),
   bus: () => ({
     profile: [[-0.1, -0.02], [0.05, 0.03], [0.3, 0.03], [0.34, 0], [1.1, 0]], plate: 0.45,
     rounds: [[0.82, 0.62, 0.085, { rim: chrome }], [0.62, 0.62, 0.085, { rim: chrome }]],
@@ -409,6 +432,19 @@ export const TAILS = {
     holes: [{ middle: true, shape: [[0, 0.95], [0.6, 0.95], [0.6, 0.58], [0, 0.58]], fill: 'slats', gap: 0.05, wide: 0.024 }],
     panels: [{ middle: true, shape: [[0, 0.3], [1.1, 0.3], [1.1, 0], [0, 0]], look: 'plastic', out: 0.02, round: 0.01, under: true }],
   }),
+  kingsway: () => ({
+    profile: [[-0.1, -0.03], [0.08, 0], [0.16, 0.08], [0.36, 0.09], [0.42, 0.01], [1.05, -0.02]], plate: 0.58,
+    rounds: [[0.84, 0.72, 0.062, {}], [0.84, 0.52, 0.042, { white: true }]],
+    panels: [{ middle: true, shape: [[0, 0.38], [1.2, 0.38], [1.2, 0.14], [0, 0.14]], look: 'chrome', out: 0.05, round: 0.03 }],
+    gaps: [[[0, 0.44], [0.66, 0.44], [0.68, 0.94]]], strips: [{ middle: true, path: [[-0.24, 0.79], [0.24, 0.79]], proud: 0.02, wide: 0.02 }],
+  }),
+  halo: () => ({
+    profile: REAR, plate: 0.24, words: 0,
+    lamps: [{ shape: [[0.6, 0.74], [0.6, 0.83], [1, 0.9], [1.5, 0.95], [1.4, 0.83], [0.96, 0.75]], guides: [[[0.61, 0.785], [1, 0.83], [1.42, 0.895]]], wide: 0.02, deep: 0.045, white: [[0.64, 0.755, 0.74, 0.775]] }],
+    strips: [{ middle: true, path: [[-0.61, 0.785], [0.61, 0.785]], look: 'tail', wide: 0.018, out: 0.007, show: true }],
+    holes: [plateRecess(0.1, 0.37)], panels: [{ middle: true, shape: [[0, 0.08], [0.8, 0.09], [0.86, 0], [0, -0.02]], look: 'gloss', out: 0.01, fins: 4 }],
+  }),
+  pod: () => ({ ...NOSES.pod(), words: 0, mark: 0, strips: [{ middle: true, path: [[-0.6, 0.665], [0.6, 0.665]], look: 'tail', wide: 0.01, out: 0.01, show: true }] }),
   lightbar: () => ({
     profile: REAR, plate: 0.24,
     lamps: [{ shape: [[0.46, 0.72], [0.46, 0.82], [1, 0.9], [1.44, 0.95], [1.34, 0.82], [0.96, 0.72]], guides: [[[0.47, 0.785], [1, 0.865], [1.38, 0.92]], [[0.62, 0.745], [0.95, 0.745], [1.02, 0.77], [1.3, 0.85]]], wide: 0.018, deep: 0.05, white: [[0.5, 0.735, 0.58, 0.758]] }],

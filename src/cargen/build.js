@@ -10,6 +10,7 @@ import { cockpit, engineBay, underbody } from './guts.js';
 // (the sheets arrive with their traced shapes: see models.js)
 import { decals, shadow, uvs, wheel } from './parts.js';
 import { rocketGear } from './rocket.js';
+import { CABS, dressCab } from './cabs.js';
 import { bevelBox, across, curve, LOOK, LOWER, shapeOf, Soup, UPPER } from './shape.js';
 
 const PARTS = ['paint', 'paint2', 'glass', 'detail', 'badge'];
@@ -243,7 +244,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
         else if (!post) { part = 'glass'; finish = glassFinish; }
       } else if (face.strip === 'top') {
         if (g.cover && t > g.rear + 0.004) { part = 'detail'; finish = face.t > 3.9 && Math.floor(t * L / 0.09) % 2 ? LOOK.groove : LOOK.gloss; }
-        else if (t < g.header - 0.004 || (t > g.rear + 0.004 && !m.barn)) { part = 'glass'; finish = glassFinish; }
+        else if (t < g.header - 0.004 || (t > g.rear + 0.004 && !m.barn && !g.solid)) { part = 'glass'; finish = glassFinish; }
         else if (g.roof || (m.sunroof && face.t > 3.12 && t > g.header + 0.035 && t < (g.header + g.rear) / 2 + 0.05)) { part = 'detail'; finish = LOOK.gloss; }
         if (part === 'glass' && t < g.header) finish = m.gold && !far ? LOOK.goldScreen : LOOK.screen;
       }
@@ -444,7 +445,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
       moulding(m.soft != null && t === g.rear ? out.roof.detail : D, line.filter((p, i) => !i || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 0.02), radius, LOOK.gloss);
     }
     // wipers
-    if (!g.every && !m.fold) {
+    if (!g.every && !m.fold && !m.pod) {
       const zz = z(g.cowl + 0.012), base = upper(zz);
       for (const [x, lean] of [[0.34, 0.09], [-0.12, 0.09]]) box(D, 0.55, 0.012, 0.022, LOOK.plastic, x, base[5][1] + 0.014 - Math.abs(x) * 0.03, zz - 0.02, 0.004, [0, lean, 0]);
     }
@@ -488,7 +489,6 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
             out.body.badge.quad(at(f0, v0), at(f1, v0), at(f1, v1), at(f0, v1), [side, 0.05, 0], PAINT, [uv(f0, v0), uv(f1, v0), uv(f1, v1), uv(f0, v1)]);
           }
         }
-        if (livery === 'taxi') patch(to.badge, edge[i] - 0.01, edge[i + 1] + 0.01, () => 6.05, () => 6.45, side, PAINT, { lift: 0.006, nz: 8, nt: 2, decal: 'checks' });
       }
       patch(out.body.detail, z(0.035), z(g.cowl), () => (m.fold ? 9.97 : 8.96), () => (m.fold ? 10.02 : 9.04), side, gap, { lift: 0.0035, nz: 14, nt: 1 });
       if (g.tail < 0.93 && !m.bed) patch(out.body.detail, z(g.tail), z(0.975), () => 8.96, () => 9.04, side, gap, { lift: 0.0035, nz: 8, nt: 1 });
@@ -593,6 +593,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   const wx = wallAt(z(g.cowl) - 0.5);
   const seatX = wx * 0.52;
   const seatZ = Math.min(z(g.cowl) - 1.0, door[0] + 0.28);
+  const helm = new Soup();                                 // the steering wheel, which turns by itself
   const wheelAt = [seatX, eye[1] - 0.02, Math.min(z(g.cowl) - 0.5, seatZ + 0.56)];   // within reach of the seat
   if (!far) {
     const rows = [];
@@ -614,9 +615,11 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
       const x = wallAt(zz), y = beltAt(zz)[1] - 0.02;
       D.quad([-x, floorY, zz], [x, floorY, zz], [x, y, zz], [-x, y, zz], [0, 0, dir], LOOK.cabin);
     }
-    box(D, wx * 2, 0.17, 0.42, LOOK.plastic, 0, eye[1] - 0.12, z(g.cowl) - 0.2, 0.07);
-    box(D, 0.34, 0.14, 0.03, LOOK.gloss, 0, eye[1] - 0.03, z(g.cowl) - 0.4, 0.01);
-    if (!m.yoke) D.add(new THREE.TorusGeometry(0.17, 0.022, lite ? 4 : 8, lite ? 14 : 24), LOOK.leather, wheelAt, [-0.35, 0, 0]);
+    if (!m.pod) {
+      box(D, wx * 2, 0.17, 0.42, LOOK.plastic, 0, eye[1] - 0.12, z(g.cowl) - 0.2, 0.07);
+      box(D, m.pilotless ? 0.56 : 0.34, m.pilotless ? 0.22 : 0.14, 0.03, LOOK.gloss, 0, eye[1] - (m.pilotless ? 0 : 0.03), z(g.cowl) - 0.4, 0.01);
+    }
+    if (!m.yoke && !m.pilotless) helm.add(new THREE.TorusGeometry(0.17, 0.0195, 10, 44), LOOK.leather, wheelAt, [-0.35, 0, 0]);
     const seat = (x, zz, w = 0.5) => {
       const top = Math.min(eye[1] + 0.17, H - 0.19);
       box(D, w, 0.14, 0.5, LOOK.leather, x, floorY + 0.2, zz, 0.05);
@@ -629,10 +632,28 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
         box(D, 0.012, 0.09, 0.012, LOOK.chrome, x + d * 0.06, top - 0.09, zz - 0.35, 0.002);
       }
     };
-    seat(seatX, seatZ);
-    if (!m.rocket) seat(-seatX, seatZ);
+    if (m.pod) {
+      // two benches looking at each other across an open floor, a post and a screen by each door
+      const cloth = [new THREE.Color(0x4a6f68), [0.88, 0]];
+      for (const [zz, d] of [[cabin[1] - 0.8, -1], [cabin[0] + 0.8, 1]]) {
+        box(D, wx * 1.96, 0.05, 0.5, LOOK.plastic, 0, floorY + 0.62, zz - d * 0.53, 0.02);
+        box(D, wx * 1.9, 0.42, 0.52, LOOK.plastic, 0, floorY + 0.21, zz, 0.04);
+        for (const x of [-1, 1]) {
+          box(D, wx * 0.88, 0.11, 0.5, cloth, x * wx * 0.47, floorY + 0.45, zz + d * 0.03, 0.045);
+          box(D, wx * 0.88, 0.66, 0.12, cloth, x * wx * 0.47, floorY + 0.82, zz - d * 0.24, 0.045, [-d * 0.14, 0, 0]);
+          box(D, 0.24, 0.17, 0.09, cloth, x * wx * 0.47, floorY + 1.23, zz - d * 0.3, 0.035);
+        }
+        box(D, 0.06, 0.06, 0.44, LOOK.steel, 0, floorY + 0.56, zz, 0.02);
+      }
+      both((side) => {
+        for (const v of [door[1] + 0.05, (rearDoor || door)[0] - 0.05]) D.add(new THREE.CylinderGeometry(0.014, 0.014, H - floorY - 0.2, 8), LOOK.steel, [side * (wx - 0.1), (H + floorY) / 2 - 0.06, v]);
+        box(D, 0.02, 0.2, 0.13, LOOK.gloss, side * (wx - 0.05), eye[1] + 0.3, door[1] + 0.06, 0.006);
+      });
+      box(D, 0.5, 0.02, (cabin[1] - cabin[0]) * 0.6, [new THREE.Color(0xe6fff6), [0.3, 0, 0.5]], 0, H - 0.09, (cabin[0] + cabin[1]) / 2, 0.006);
+    } else seat(seatX, seatZ);
+    if (!m.rocket && !m.pod) seat(-seatX, seatZ);
     if (g.every) for (let v = seatZ - 1.1; v > cabin[0] + 0.5; v -= 0.85) for (const x of [-0.78, 0.78]) seat(x, v, 0.8);
-    else if (m.doors[2]) seat(0, Math.max(seatZ - 0.95, cabin[0] + 0.45), wx * 1.85);
+    else if (m.doors[2] && !m.pod) seat(0, Math.max(seatZ - 0.95, cabin[0] + 0.45), wx * 1.85);
     if (m.soft != null) {
       const y = eye[1] + 0.2, bz = Math.max(cabin[0] + 0.12, seatZ - 0.5), pipe = (points) => moulding(D, points, 0.026, LOOK.gloss);
       if (g.rear > 0.9) {                                  // a cage that stays when the cloth comes off
@@ -641,7 +662,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
         for (const zz of [b0, bz, b1]) pipe([[-hi(zz)[0] + 0.05, hi(zz)[1] - 0.05, zz], [0, hi(zz)[1] - 0.045, zz], [hi(zz)[0] - 0.05, hi(zz)[1] - 0.05, zz]]);
       } else if (!m.classic) for (const x of [-seatX, seatX]) pipe([[x - 0.17, y - 0.42, bz], [x - 0.16, y - 0.02, bz], [x, y + 0.05, bz], [x + 0.16, y - 0.02, bz], [x + 0.17, y - 0.42, bz]]);
     }
-    cockpit(D, { seatX, seatZ, wheelAt, floorY, dashZ: z(g.cowl) - 0.2, dashY: eye[1] - 0.12, mirrorZ: z(g.header) - 0.02, H, lite });
+    if (!m.pod) cockpit(D, { helm: far ? D : helm, pilotless: m.pilotless, seatX, seatZ, wheelAt, floorY, dashZ: z(g.cowl) - 0.2, dashY: eye[1] - 0.12, mirrorZ: z(g.header) - 0.02, H, lite });
     // a shelf under the back window of a car with a boot
     if (!bed && !g.every && g.tail - g.rear > 0.05) {
       const a = cabin[0], b = Math.min(cabin[1], z(g.rear) - 0.04);
@@ -691,7 +712,8 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   }
 
   // ---- working liveries ----
-  const roofZ = z((g.header + g.rear) / 2);
+  const roofZ = z((g.header + g.rear) / 2), cab = CABS[livery];
+  if (cab) dressCab(cab, { m, lower, out, box, both, patch, skin, uvs, upper, z, H, roofZ, far, lite, door, rearDoor, PAINT });
   if (police) {
     for (const x of [-0.42, 0.42]) box(D, 0.06, F.h * 0.8, 0.06, LOOK.gloss, x, F.yb + F.h * 0.5, F.z + 0.09);
     for (const y of [0.35, 0.75]) box(D, 0.96, 0.05, 0.05, LOOK.gloss, 0, F.yb + F.h * y, F.z + 0.1);
@@ -721,16 +743,16 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   box(lights.detail, 0.46, 0.085, 0.25, LOOK.barBlue, -0.33, H + 0.075, roofZ, 0.035);
   box(lights.detail, 0.16, 0.07, 0.22, LOOK.chrome, 0, H + 0.065, roofZ, 0.02);
   extras.police_lightbar = lights;
-  const sign = extra();
-  box(sign.detail, 0.58, 0.17, 0.24, LOOK.white, 0, H + 0.085, roofZ, 0.04);
+  const sign = extra(), signZ = cab?.board ? z(g.header) - 0.1 : roofZ, signY = Math.max(...upper(signZ).map((p) => p[1]));
+  box(sign.detail, 0.58, 0.17, 0.24, LOOK.white, 0, signY + 0.075, signZ, 0.04);
   for (const dir of [1, -1]) {
-    const zz = roofZ + dir * 0.125, a = dir * 0.23, y = H + 0.088;
+    const zz = signZ + dir * 0.125, a = dir * 0.23, y = signY + 0.078;
     sign.badge.quad([-a, y - 0.065, zz], [a, y - 0.065, zz], [a, y + 0.065, zz], [-a, y + 0.065, zz], [0, 0, dir], PAINT, uvs('taxi'));
   }
   extras.taxi_sign = sign;
 
   // what a car with thrusters carries
-  const gear = m.rocket && rocketGear({ m, shape, soup: D, out, extras, extra, box, both, skin, patch, moulding, far, lite, front: F, back: B, seat: { x: -seatX, z: seatZ, floor: floorY, wheel: wheelAt }, cabin });
+  const gear = m.rocket && rocketGear({ m, shape, helm: far ? D : helm, soup: D, out, extras, extra, box, both, skin, patch, moulding, far, lite, front: F, back: B, seat: { x: -seatX, z: seatZ, floor: floorY, wheel: wheelAt }, cabin });
 
   // ---- wheels ----
   const trackX = W / 2 - m.tyre / 2 - (m.inset || 0.012);
@@ -757,6 +779,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   const bend = warp(m, front, back, hasHood ? hood : null);
   for (const group of [...Object.values(out), ...Object.values(extras)]) for (const soup of Object.values(group)) bend(soup);
   bend(bay);
+  const wheelWas = [...wheelAt];
   const jets = gear?.fit(bend);
   const make = (soup, offset, part = 'detail') => (soup.empty ? null : soup.geometry(offset, part));
 
@@ -764,6 +787,7 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
     const all = bag().body;
     for (const p of PARTS) for (const k of ['body', ...LEAVES]) append(all[p], out[k][p]);
     append(all.detail, all.glass);
+    append(all.detail, helm);
     return { paint: make(all.paint, undefined, 'paint'), paint2: make(all.paint2, undefined, 'paint'), detail: make(all.detail) };
   }
 
@@ -799,10 +823,10 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   const slide = Math.min(0.14, Math.max(0, 0.92 - lining + hips) * 0.8);      // lying back, they sit further forward
   const seats = {
     x: seatX, z: seatZ + slide, wheel: wheelAt, H,
-    rearZ: g.every ? seatZ - 1.1 : m.doors[2] ? Math.max(seatZ - 0.95, cabin[0] + 0.45) : null,
-    rearX: g.every ? 0.78 : seatX,
+    rearZ: g.every ? seatZ - 1.1 : m.pod ? cabin[0] + 0.86 : m.doors[2] ? Math.max(seatZ - 0.95, cabin[0] + 0.45) : null,
+    rearX: g.every ? 0.78 : m.pod ? wx * 0.47 : seatX,
     // the lining over the driver's head, and hips low enough on the cushion to clear it
-    roof: lining, y: hips,
+    roof: lining, y: m.pod ? floorY + 0.6 : hips,
   };
 
   // someone at the wheel, for cars that are being driven
@@ -830,9 +854,9 @@ export function buildCar(id, m, { livery = null, far = false, lite = false } = {
   const track = trackX * 2;
   for (const set of Object.values(extras)) for (const [key, soup] of Object.entries(set)) set[key] = make(soup, undefined, key);
   return {
-    id, closed, body, leaves, seats, wheels, extras, wheel: rolling.geometry(), driver: driver(LOOK.shirt),
-    jets, scissor: !!m.scissor, slides: m.slides && rearDoor ? rearDoor[0] - rearDoor[1] : 0,
-    shadow: shadow(L, W, zF, zR, track), sheet: decals(m, BRANDS[m.brand], livery),
+    id, closed, body, leaves, seats, wheels, extras, wheel: rolling.geometry(), driver: driver(LOOK.shirt), helm: make(helm, wheelWas),
+    jets, scissor: !!m.scissor, slides: m.slides && rearDoor ? rearDoor[0] - rearDoor[1] : 0, parting: m.pod ? door[1] - door[0] : 0,
+    shadow: shadow(L, W, zF, zR, track), sheet: decals(m, BRANDS[m.brand], livery, cab),
     halfW: W / 2 - 0.02, halfL: L / 2, height: H, zF, zR, r, track,
     door: { x: W / 2, z: (door[0] + door[1]) / 2, rearZ: rearDoor && (rearDoor[0] + rearDoor[1]) / 2 },
   };

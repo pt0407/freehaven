@@ -184,9 +184,9 @@ export class Drivers {
       // where the lane it is in goes, unless there is time to change
       const now = (car.lane || 0) % lanes;
       for (let k = 0; k < 5; k++) {
-        car.ahead = nav.next(edge, dir, true, 0.75);
+        car.ahead = nav.onward(car);
         car.turn = turning(nav, edge, dir, car.ahead);
-        if (!car.turn || now === (car.turn > 0 ? lanes - 1 : 0)) break;
+        if (car.plan || !car.turn || now === (car.turn > 0 ? lanes - 1 : 0)) break;
       }
       car.bend = null;
     }
@@ -238,11 +238,13 @@ export class Drivers {
     // the junction ahead: the light, the stop sign, and whether there is a way out
     let hold = false;
     if (car.round == null && left < 80) {
-      const node = dir > 0 ? edge.b : edge.a, j = signals?.junction(node), red = lights?.limit(car, fx, fz);
+      const node = dir > 0 ? edge.b : edge.a, j = signals?.junction(node), blue = !!car.trick?.siren, red = blue ? null : lights?.limit(car, fx, fz);
+      // on a call: through a red, but not blind
+      if (blue && left < 26) slow(8);
       if (red != null) { hold = true; slow(red); } else if (j && j.roads.length > 2 && left < 50) {
         const line = left - signals.stopLine(j, fx, fz) - car.halfL;
         if (line > -1.5 && car.ahead) {
-          if (!j.lit && !edge.ramp && car.halted !== node && this.#mustStop(car, j)) {
+          if (!blue && !j.lit && !edge.ramp && car.halted !== node && this.#mustStop(car, j)) {
             hold = true;
             slow(safe(line, 0, 2.6));
             if (car.pace < 0.4 && line < 1.6 && ((car.paused = (car.paused || 0) + dt) > 5 || car.paused > 0.7 && this.#empty(car, j))) { car.halted = node; car.paused = 0; }
@@ -325,11 +327,17 @@ export class Drivers {
     if (car.free) slow(3.2);
     car.after = want < 0.5 && !hold && !car.turning ? leader || who : null;      // whom it is stood behind
     if (want < 0.5 && !car.waiting && !someone && !car.berth) car.held += dt; else car.held = 0;
-    if (car.held > 5 && blocker?.type === 'player' && !(car.honked > fleet.time - 7)) { car.honked = fleet.time; fleet.onHonk?.(car); }
+    if (car.held > 5 && blocker?.type === 'player' && !car.auto && !(car.honked > fleet.time - 7)) { car.honked = fleet.time; fleet.onHonk?.(car); }
     if (car.held > 9) want = Math.max(want, blocker && near < 0.6 && blocker.type === 'player' ? 0 : 1.6);          // nudge out of a jam
 
     // a driver's foot, not a switch: gently off, firmly on when it has to be
     const need = car.pace - want;
+    if (car.real) {
+      // pressed until the speed is what he wants, and held down once it stands
+      this.foot = want < 0.05 && car.pace < 0.6 ? -4 : clamp((want - car.pace) * 5, need > 3 ? -9 : need > 1.2 ? -6 : -4, car.pace < 5 ? 2.6 : 1.9);
+      this.#go(car, dt, want, fx, fz);
+      return;
+    }
     car.pace = need < 0 ? Math.min(want, car.pace + (car.pace < 5 ? 2.6 : 1.9) * dt) : Math.max(want, car.pace - (need > 3 ? 9 : need > 1.2 ? 6 : 4) * dt);
     if (car.pace < 0.02) car.pace = 0;
     this.#go(car, dt, want, fx, fz);
@@ -361,11 +369,25 @@ export class Drivers {
   // move it on, and turn it the way it is moving
   #go(car, dt, want, fx, fz) {
     const { nav, world } = this.fleet;
-    const step = car.pace * dt;
+    let step = car.pace * dt;
     // sideways only as fast as it is going forwards
     const to = car.slideTo || 0, was = car.slide || 0, most = Math.min(1.9, car.pace * (car.keen ? 0.52 : 0.3)) * dt;
     car.slide = was + clamp(to - was, -most, most);
     if (car.keen && !car.passing && car.slide === to) car.keen = false;
+    if (car.real) {
+      // it goes where its wheels take it; how far along the lane that is comes after
+      if (car.pace > 0 || want > 0.05 || Math.abs(car.sway.pitch[1]) > 0.002) {
+        const aim = this.#spot(car, clamp(2.6 + car.pace * 0.5, 3, 11), Q);
+        car.follow(dt, aim, this.foot, world, car.edge.air ? (x, z) => world.along?.(x, z, fx, fz) ?? world.floorAt(x, z, 1e4) : (x, z) => world.floorAt(x, z, car.pos.y), car.close && !car.edge.air);
+      }
+      car.pace = Math.max(0, car.forward);
+      if (car.pace < 0.02) car.pace = 0;
+      const at = this.#spot(car, 0, P), out = (car.pos.z - at.z) * at.fx - (car.pos.x - at.x) * at.fz, off = out - clamp(out, -0.45, 0.45), k = off * damp(1.4, dt);
+      step = clamp((car.pos.x - at.x) * at.fx + (car.pos.z - at.z) * at.fz, 0, 2.5);
+      car.stray = out;
+      car.pos.x += at.fz * k; car.pos.z -= at.fx * k;
+      car.heading = car.yaw;
+    }
     if (car.round != null) {
       car.round += step;
       if (car.round >= car.bend.long) {
@@ -377,13 +399,14 @@ export class Drivers {
       if (car.bend && car.s >= car.bend.s0) { car.round = car.s - car.bend.s0; car.slideTo = 0; }
       else if (car.s >= car.edge.len) {
         // straight over: into the lane it finds itself in front of
-        const next = car.ahead || nav.next(car.edge, car.dir, true, 0.75), lane = car.ahead ? this.#into(car) : car.lane || 0, s = car.s - car.edge.len;
+        const next = car.ahead || nav.onward(car), lane = car.ahead ? this.#into(car) : car.lane || 0, s = car.s - car.edge.len;
         const q = nav.point(next.edge, next.dir, Math.min(s, next.edge.len), 0, P), out = (car.pos.z - q.z) * q.fx - (car.pos.x - q.x) * q.fz;
         Object.assign(car, { edge: next.edge, dir: next.dir, s, lane, ahead: null, bend: null, turn: 0, off: null });
         car.slide = clamp(out - nav.laneAt(next.edge, lane), -5, 5);
         car.slideTo = 0;
       }
     }
+    if (car.real) { this.#shown(car); return; }
     const p = this.#spot(car, 0, P), t = damp(9, dt);
     const nx = car.pos.x + (p.x - car.pos.x) * t, nz = car.pos.z + (p.z - car.pos.z) * t;
     car.vel.set((nx - car.pos.x) / dt, (nz - car.pos.z) / dt);
@@ -400,7 +423,11 @@ export class Drivers {
     car.braking = want < car.pace - 0.5 || car.pace < 0.4;
     car.steer += (clamp(-turned * car.wheelbase / Math.max(3, car.pace), -1, 1) - car.steer) * damp(6, dt);
     car.roll(dt, car.pace, turned);
-    // shown before it is done: a turn, a lane, a stop at the kerb
+    this.#shown(car);
+  }
+
+  // shown before it is done: a turn, a lane, a stop at the kerb
+  #shown(car) {
     const move = (car.slideTo || 0) - car.slide;
     car.blink = car.berth ? (car.berth.lateral > 0 ? 2 : 1) : Math.abs(move) > 0.7 ? (move > 0 ? 2 : 1) : car.turn && car.edge.len - car.s < 42 ? (car.turn > 0 ? 2 : 1) : car.pulled ? 2 : 0;
   }

@@ -16,7 +16,7 @@ const $ = (id) => document.getElementById(id);
 // named places, each set near a spot so many metres from where he lives
 // `real` picks the business on the map to stand in for each; `name` is only
 // used where the map has none
-const PLACES = [
+export const PLACES = [
   { id: 'grocery', name: 'KEY FEAST', room: 'grocery', off: [45, 35], colour: 0x4ade80, letter: 'M', real: ['grocery'] },
   { id: 'diner', name: 'VESELA', room: 'diner', off: [-55, 25], colour: 0xfb923c, letter: 'D', real: ['restaurant'], like: /vesela/i },
   { id: 'rental', name: 'STOOP & KEY RENTALS', room: 'rental', off: [20, -60], colour: 0x93c5fd, letter: 'R', real: ['rental'] },
@@ -26,7 +26,7 @@ const PLACES = [
   { id: 'gym', name: 'IRON WORKS GYM', room: 'gym', off: [-90, 100], colour: 0xfacc15, letter: 'G', real: ['gym'] },
 ];
 // the small shops the player can walk into, by what the map says they are
-const SHOPS = {
+export const SHOPS = {
   deli: { id: 'deli', room: 'grocery', colour: 0x3fae6a }, grocery: { id: 'deli', room: 'grocery', colour: 0x3fae6a },
   cafe: { id: 'cafe', room: 'diner', colour: 0xd9812e }, restaurant: { id: 'cafe', room: 'diner', colour: 0xd9812e },
   fastfood: { id: 'cafe', room: 'diner', colour: 0xd9812e }, bakery: { id: 'cafe', room: 'diner', colour: 0xd9812e },
@@ -336,7 +336,7 @@ export class Town {
     this.room = room;
     this.owner = null;
     this.inside = { back };
-    p.pos.set(room.spawn.x, 0, room.spawn.z);
+    p.pos.set(room.spawn.x, room.spawn.y || 0, room.spawn.z);
     p.vel.set(0, 0, 0);
     p.yaw = p.camYaw = room.spawn.yaw;
     p.camPitch = 0.16;
@@ -345,9 +345,9 @@ export class Town {
 
   marks() {
     if (this.room) return [];
-    const list = [...this.places, ...this.bays].map((p) => ({ x: p.x, z: p.z, colour: p.colour, letter: p.letter, name: p.name }));
+    const list = [...this.places, ...this.bays].map((p) => ({ x: p.x, z: p.z, colour: p.colour, letter: p.letter, name: p.name, here: true }));
     const home = this.#homeDoor();
-    if (home) list.push({ x: home.x, z: home.z, colour: 0x22c55e, letter: '⌂', name: 'HOME' });
+    if (home) list.push({ x: home.x, z: home.z, colour: 0x22c55e, letter: '⌂', name: 'HOME', here: true });
     list.push(...(this.game.ops?.marks() || []));
     return list;
   }
@@ -530,7 +530,8 @@ export class Town {
     el.append(head);
     options.forEach(([words, note], i) => {
       const row = document.createElement('div');
-      row.textContent = `${i + 1}   ${words}`;
+      row.innerHTML = `<kbd>${i + 1}</kbd><i></i>`;
+      row.lastChild.textContent = words;
       const price = document.createElement('span');
       price.textContent = note || '';
       row.append(price);
@@ -580,12 +581,37 @@ export class Town {
     this.life.energy = Math.min(100, this.life.energy + energy);
   }
 
+  fed(food, energy = 0) { this.#feed(food, energy); }
+
   // something eaten standing up
   bite(cost, food, words) {
     if (!this.#pay(cost)) return;
     this.#feed(food, 4);
     this.game.player.health = Math.min(100, this.game.player.health + 6);
     this.game.hud.toast(words);
+  }
+
+  // who is behind the counter he is standing at
+  #server(spot) {
+    let best = null, near = 3.4;
+    for (const ped of this.game.crowd.peds) {
+      if (!ped.post || ped.post.seat || !ped.alive || ped.ragdoll || ped.state !== 'walk') continue;
+      const dx = spot.x - ped.post.x, dz = spot.z - ped.post.z, d = Math.hypot(dx, dz);
+      // facing him across it, not in the line beside him
+      if (d > near || d < 0.7 || Math.cos(Math.atan2(dx, dz) - ped.post.yaw) < 0.4) continue;
+      near = d; best = ped;
+    }
+    return best;
+  }
+
+  // asked for at the counter, paid for by hand, taken from theirs
+  #order(spot, kind, cost, ask, gives = null) {
+    const g = this.game, server = this.#server(spot);
+    if (!server) return g.hud.toast('Nobody at the counter');
+    if (server.deed) return g.hud.toast('One moment: they are serving someone');
+    if (g.money < cost) return g.hud.toast('Not enough money');
+    this.#close();
+    g.doing.buy(server, { kind, cost, ask }, { stand: spot, done: (item) => { item.gives = gives; } });
   }
 
   #stock(id, cost, name) {
@@ -623,12 +649,15 @@ export class Town {
       options = [
         ['Snack', '$6', () => this.#stock('food', 6, 'Snack')],
         ['Energy drink', '$4', () => this.#stock('drink', 4, 'Energy drink')],
-        ['Sandwich, eaten here', '$9', () => { if (this.#pay(9)) { this.#feed(35); g.hud.toast('Fed'); } }],
+        ['Sandwich', '$9', () => this.#order(spot, 'sandwich', 9, 'Ham and Swiss on a roll, please.')],
+        ['Coffee, regular', '$2', () => this.#order(spot, 'delicup', 2, 'Coffee, regular.')],
+        ['Can of cola', '$2', () => this.#order(spot, 'soda', 2, 'Just the cola.')],
       ];
     } else if (place?.id === 'cafe') {
       options = [
-        ['Something hot', '$11', () => { if (this.#pay(11)) { this.#feed(50, 6); g.hud.toast('Fed'); } }],
-        ['Coffee', '$3', () => { if (this.#pay(3)) { this.#feed(3, 18); g.hud.toast('Coffee'); } }],
+        ['Coffee', '$3', () => this.#order(spot, 'coffee', 3, 'A large coffee, please.')],
+        ['Doughnut, pink icing', '$3', () => this.#order(spot, 'doughnut', 3, 'One of the pink ones.')],
+        ['Hot sandwich', '$11', () => this.#order(spot, 'sandwich', 11, 'Can I get the hot sandwich?', { food: 50, energy: 6 })],
       ];
     } else if (place?.id === 'pharmacy') {
       options = [
@@ -656,8 +685,8 @@ export class Town {
       ];
     } else if (place?.id === 'diner') {
       options = [
-        ['Eat a meal', '$14', () => { if (this.#pay(14)) { this.#feed(65, 8); g.player.health = Math.min(100, g.player.health + 20); g.hud.toast('That was good'); } }],
-        ['Coffee', '$3', () => { if (this.#pay(3)) { this.#feed(3, 18); g.hud.toast('Coffee'); } }],
+        ['Cheeseburger', '$14', () => this.#order(spot, 'burger', 14, 'Cheeseburger, everything on it.', { food: 65, energy: 8 })],
+        ['Coffee to go', '$3', () => this.#order(spot, 'coffee', 3, 'Coffee to go.')],
         ...jobs('diner'),
       ];
     } else if (place?.id === 'college') {
@@ -693,7 +722,7 @@ export class Town {
   #famous(place, spot) {
     const g = this.game, me = this.life, p = g.player;
     const jobs = (id) => this.#jobs(id);
-    const eat = (words, cost, food, energy = 0) => [words, `$${cost}`, () => { if (this.#pay(cost)) { this.#feed(food, energy); p.health = Math.min(100, p.health + food / 4); g.hud.toast(`${words}. Worth it`); } }];
+    const eat = (words, cost, food, energy = 0, kind = 'sandwich', ask = `${words}, please.`) => [words, `$${cost}`, () => this.#order(spot, kind, cost, ask, { food, energy })];
     const title = spot.label && !/counter|till/i.test(spot.label) ? spot.label : place.name;
     switch (spot.kind) {
       case 'clothes': return [title, [
@@ -744,15 +773,15 @@ export class Town {
       }]]];
       case 'toys': return [title, [['Something for a kid you know', '$25', () => this.#pay(25) && g.hud.toast('Wrapped, with a bow')], ...jobs('retail')]];
       case 'show': return ['Box office', [['A seat for tonight', '$35', () => this.#pay(35) && this.#do(5, 110, 'laugh', () => { this.#feed(0, 25); g.hud.toast('What a night'); }, 'Watching the show')]]];
-      case 'bar': return ['Bar', [eat('A plate of something fried', 14, 30), eat('Soda, lots of ice', 4, 4, 6)]];
-      case 'deli': return [title, [eat('Pastrami on rye', 24, 80, 6), eat('Bagel, lox and cream cheese', 16, 50, 6), eat('Matzo ball soup', 12, 40, 8), ...jobs('kitchen')]];
-      case 'pizza': return [title, [eat('A slice', 4, 26), eat('Two slices and a soda', 9, 52, 4), ['One for later', '$6', () => this.#stock('food', 6, 'Snack')], ...jobs('kitchen')]];
-      case 'sweets': return [title, [eat('A cupcake', 5, 14, 14), ['A bag for the road', '$6', () => this.#stock('food', 6, 'Snack')], ...jobs('kitchen')]];
+      case 'bar': return ['Bar', [eat('Burger off the bar menu', 14, 40, 0, 'burger', 'The burger, when you get a second.'), eat('Cola', 4, 4, 6, 'soda', 'Just a cola.')]];
+      case 'deli': return [title, [eat('Pastrami on rye', 24, 80, 6, 'sandwich', 'Pastrami on rye. Mustard.'), eat('Frankfurter, all beef', 7, 30, 4, 'hotdog', 'A frank, kraut and mustard.'), eat('Coffee, regular', 2, 3, 16, 'delicup', 'Coffee, regular.'), ...jobs('kitchen')]];
+      case 'pizza': return [title, [eat('A slice, pepperoni', 4, 30, 0, 'pizza', 'Pepperoni slice, to go.'), eat('Cola', 2, 4, 6, 'soda', 'And a cola.'), ...jobs('kitchen')]];
+      case 'sweets': return [title, [eat('Iced doughnut, sprinkles', 5, 14, 14, 'doughnut', 'One with the sprinkles.'), ...jobs('kitchen')]];
       case 'groceries': return [title, [
         ['Groceries for the week, sent home', '$48', () => { if (this.#pay(48)) { me.meals += 8; g.hud.toast(`${me.meals} meals at home`); } }],
         ['Snack', '$6', () => this.#stock('food', 6, 'Snack')],
       ]];
-      default: return [title, [eat('Whatever is good today', 13, 55, 6), eat('Coffee', 3, 3, 18), ...jobs('kitchen')]];
+      default: return [title, [eat('Chicken wrap', 13, 55, 6, 'wrap', 'Whatever is good today.'), eat('Tacos', 9, 30, 4, 'taco', 'Let me get a taco.'), eat('Coffee', 3, 3, 18, 'coffee', 'Large coffee.'), ...jobs('kitchen')]];
     }
   }
 

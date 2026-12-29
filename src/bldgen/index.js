@@ -261,6 +261,7 @@ export class Buildings {
     this.mask.image.data[cell.j * MASK + cell.i] = 255;
     this.mask.needsUpdate = true;
     if (made.stops.length) this.world.addWalls(`bld${cell.key}`, made.stops);
+    if (made.climb?.length) (this.world.ladders ||= new Map()).set(`bld${cell.key}`, made.climb);
   }
 
   // what the worker sent back, as meshes: the walls, the glass and the signs
@@ -301,6 +302,7 @@ export class Buildings {
     this.mask.image.data[cell.j * MASK + cell.i] = 0;
     this.mask.needsUpdate = true;
     this.world.dropWalls(`bld${cell.key}`);
+    this.world.ladders?.delete(`bld${cell.key}`);
   }
 }
 

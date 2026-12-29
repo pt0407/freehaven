@@ -2,14 +2,16 @@
 // gets in, waits for a gap and drives off into the traffic, and others pull in
 // where there is a space, get out and walk away. The spaces belong to density.js,
 // the driving to drivers.js; this is what goes on between the two.
+import { HIRE } from './cargen/index.js';
 import { hipsOf, seatOf, seatPose } from './occupants.js';
+import { backIn, lead } from './park.js';
 import { clamp, damp, wrap } from './util.js';
 
 const MOST = 4;                 // comings and goings at once
 const FAR = 85, NEAR = 10;
 const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
 // these have business of their own at the kerb
-const NOT = new Set(['taxi', 'transit', 'ambulance', 'icecream', 'police', 'patrol']);
+const NOT = new Set([...HIRE, 'transit', 'ambulance', 'icecream', 'police', 'patrol']);
 
 export class Kerbside {
   constructor(game) {
@@ -236,11 +238,14 @@ export class Kerbside {
         if (s.face !== car.dir || s.id != null || s.car || s.gone || s.busy || lane !== (right > 0 ? lanes - 1 : 0)) continue;
         const at = s.face > 0 ? s.s : car.edge.len - s.s, to = at - car.s;
         if (to < 24 || to > 70 || car.edge.len - at < 12 || car.halfL > 2.9) continue;
-        // room to run in to it
-        if (slots.some((o) => o !== s && o.side === s.side && (o.id != null || o.busy) && (s.s - o.s) * s.face > -7 && (s.s - o.s) * s.face < 11) || !g.fleet.free(s.x, s.z, 5)) continue;
+        if (!g.fleet.free(s.x, s.z, 3)) continue;
+        // room to run in to it nose first, or a space to be backed into
+        const tight = slots.some((o) => o !== s && o.side === s.side && (o.id != null || o.busy) && (s.s - o.s) * s.face > -7 && (s.s - o.s) * s.face < 11), lateral = right * (s.kerb - car.halfW - 0.25);
+        if (tight && (this.jobs.some((j) => j.back) || at + 8 > car.edge.len - 8)) continue;
         s.busy = true;
-        car.berth = { s: at, lateral: right * (s.kerb - car.halfW - 0.25), slot: s };
-        this.jobs.push({ kind: 'arrive', slot: s, car, t: 0 });
+        const own = nav.laneAt(car.edge, car.lane || 0);
+        car.berth = tight ? { s: at + lead(Math.abs(lateral - own)), lateral: own, slot: s, back: right } : { s: at, lateral, slot: s };
+        this.jobs.push({ kind: 'arrive', slot: s, car, t: 0, back: tight ? right : 0 });
         return true;
       }
     }
@@ -249,8 +254,11 @@ export class Kerbside {
 
   arrive(job) {
     const { car, slot } = job, g = this.game;
-    if (!car.berth || job.t > 45 || car.edge !== slot.edge || car.s > car.berth.s + 3) { this.#drop(job); return true; }
-    if (car.pace > 0.25 || car.berth.s - car.s > 0.9) return false;
+    if (job.move) { if (!job.move.done && job.t < 60) return false; }
+    else if (!car.berth || job.t > 45 || car.edge !== slot.edge || car.s > car.berth.s + 3) { this.#drop(job); return true; }
+    else if (car.pace > 0.25 || car.berth.s - car.s > 0.9) return false;
+    else if (job.back) { job.move = backIn(g, car, { x: slot.x, z: slot.z, yaw: slot.yaw }, job.back); this.seen.back = (this.seen.back || 0) + 1; return false; }
+    car.ai = null;
     // there. The space is his
     car.vel.set(0, 0);
     Object.assign(car, { type: 'parked', pace: 0, berth: null, braking: false, blink: 0, slide: 0, slideTo: 0, steer: 0, keep: true });

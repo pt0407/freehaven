@@ -35,15 +35,16 @@ function lettering(signs, x0, z0) {
 
 // `plans` from index.js, `floors` the ground each stands on; measured from (x, z)
 export function make({ plans, floors, x, z }) {
-  const solid = new Soup(), glass = new Panes(), signs = [], stops = [];
+  const solid = new Soup(), glass = new Panes(), signs = [], stops = [], climb = [];
   plans.forEach((plan, i) => {
     const floor = floors?.[i] || 0, from = [solid.pos.length, glass.pos.length];
-    const out = { solid, glass, sign: (shop, f, u0, u1, y0, y1, d) => signs.push({ shop, f, u0, u1, y0: y0 + floor, y1: y1 + floor, d }) };
+    const out = { solid, glass, climb: [], sign: (shop, f, u0, u1, y0, y1, d) => signs.push({ shop, f, u0, u1, y0: y0 + floor, y1: y1 + floor, d }) };
     const work = steps({ ...plan, inside: (px, pz) => within(plan.b.polygon, px, pz) }, out);
     for (;;) { const { done, value } = work.next(); if (done) { stops.push(...value); break; } }
+    climb.push(...out.climb.map(([px, pz, nx, nz, low, high, step]) => [px, pz, nx, nz, low + floor, high + floor, step]));
     if (floor) [solid.pos, glass.pos].forEach((pos, k) => { for (let n = from[k] + 1; n < pos.length; n += 3) pos[n] += floor; });
   });
-  return { solid: solid.pack(x, z), glass: glass.pack(x, z), signs: signs.length ? lettering(signs, x, z) : null, stops };
+  return { solid: solid.pack(x, z), glass: glass.pack(x, z), signs: signs.length ? lettering(signs, x, z) : null, stops, climb };
 }
 
 export const buffersOf = (made) => {

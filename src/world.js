@@ -171,12 +171,14 @@ export class World {
   }
 
   // how far along a ray the first wall is (or max)
-  rayWalls(o, d, max) {
+  // `through`: past whatever can be seen through, as bars and wire
+  rayWalls(o, d, max, through = false) {
     const found = new Set();
     for (let t = 0; t <= max + 4; t += 6) this.near(o.x + d.x * Math.min(t, max), o.z + d.z * Math.min(t, max), 4, found);
     let best = max;
     this.hitWall = null;
     for (const s of found) {
+      if (through && s.thin) continue;
       const ex = s.bx - s.ax, ez = s.bz - s.az;
       const cross = d.x * ez - d.z * ex;
       if (Math.abs(cross) < 1e-9) continue;

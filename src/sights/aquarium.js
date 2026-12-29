@@ -2,6 +2,7 @@
 // glass, a white wing curving out over the doors. Inside, a hall of blue light and
 // one window taller than a house with a whale shark behind it.
 import { K, TAU, mix, rect, circle, grow } from './kit.js';
+import { stall, lounge, wallbits } from './fit.js';
 import { curve } from './plan.js';
 
 export default function* aquarium(k) {
@@ -57,7 +58,8 @@ export default function* aquarium(k) {
   for (let r = 0; r < 4; r++) { k.box(0, -12 + r * 2, 34 - r * 1, 2, 0, 0.45 * (r + 1), '#4a7a98', K.PANEL, { roof: '#5b8ba8' }); k.deck(0, -12 + r * 2, 34 - r, 2, 0.45 * (r + 1)); }
   for (const s of [-1, 1]) for (let q = 0; q < 3; q++) { const u = s * (48.8 - q * 0.1), v = -20 + q * 9; void u; const a = [s * 46, -30], b = [s * 52, 2], t = 0.2 + q * 0.3, x = mix(a[0], b[0], t) - s * 0.2, z = mix(a[1], b[1], t); void v; for (let e = 0; e < 24; e++) { const c = e / 24 * TAU, d = (e + 1) / 24 * TAU, f = (w, r) => [x - Math.cos(w) * r * 0.18 * s * -1, 4 + Math.sin(w) * r, z + Math.cos(w) * r * 0.98]; k.tri([x, 4, z], f(c, 2.4), f(d, 2.4), q % 2 ? '#49b3cf' : '#3f8fd0', K.LAMP, [-s, 0, 0]); k.quad(f(c, 2.4), f(d, 2.4), f(d, 2.8), f(c, 2.8), pale, K.METAL, [-s, 0, 0]); } }
   k.sign('OCEAN GIANTS', 0, 11.2, -29.8, 0, 16, 1.5, { ink: '#bff0ff', lit: 1.2, day: 1 }); k.sign('RIVER SCOUTS', -40, 7.8, 16.3, Math.PI - 0.95, 9, 1, { ink: '#bff0ff', lit: 1.1, day: 0.9 }); k.sign('COLD WATER QUEST', 40, 7.8, 16.3, Math.PI + 0.95, 11, 1, { ink: '#bff0ff', lit: 1.1, day: 0.9 });
-  k.box(-20, 24, 9, 2.2, 0, 1.15, '#e6eaec', K.PANEL, { roof: '#3b6f8c' }); k.solid(rect(-20, 24, 9, 2.2), 1.1); k.box(20, 24, 9, 2.2, 0, 1.15, '#e6eaec', K.PANEL, { roof: '#3b6f8c' }); k.solid(rect(20, 24, 9, 2.2), 1.1);
+  for (const s of [-1, 1]) { k.item('reception', s * 20, 24, 0, { words: '7', far: true, seed: 2 }); k.item('beltposts', s * 20, 28, 0, { words: '5 2' }); k.item('turnstiles', s * 6.4, 22, 0, { words: '3', far: true }); k.item('infodesk', s * 27, 8, 0, { far: true, seed: 1 }); lounge(k, s * 36, -6, s * 1.4, { seed: 2 + s, y: 0.06 }); k.item('totem', s * 11, 27, 0, { words: 'WHALE SHARKS', far: true }); for (let q = 0; q < 4; q++) k.item('greentub', s * (14 + q * 0), 30 - q * 0 - q * 7, 0, { seed: q, far: true }); }
+  stall(k, -34, 12, 2.2, 'SEA SNACKS', { L: 6, tables: 3, seed: 1 }); stall(k, 34, 12, -2.2, 'COLD CURRENT', { L: 6, tables: 3, seed: 2 }); wallbits(k, 24, -29.7, 0, { set: ['waterfountain', 'bintrio'] }); wallbits(k, -24, -29.7, 0, { set: ['bintrio', 'waterfountain'] });
   for (let q = 0; q < 30; q++) { const a = q * 2.4, r = 4 + (q % 10) * 2.6; k.cone(Math.cos(a) * r * 1.4, 4 + Math.sin(a) * r * 0.8, 0.16, 0.16, 13.2, 13.4, 8, q % 3 ? '#a8e6ff' : '#fff3d8', K.LAMP); }
   k.leave();
   for (const s of [-1, 1]) for (let q = 0; q < 3; q++) { k.item('bench', s * (20 + q * 13), k.d / 2 - 12, Math.PI); k.item('roadlamp', s * (28 + q * 16), k.d / 2 - 3, 0); }

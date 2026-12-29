@@ -37,7 +37,9 @@
   "raised": {"accents": [[30, 38, 34], [34, 52, 42], [26, 28, 32], [46, 70, 58], [92, 30, 28], [38, 50, 72], [84, 110, 112]], "make": 4, "w": [10.0, 12.5], "d": [9.0, 10.5], "floors": 2, "plan": "hall", "roof": {"type": "hip", "pitch": [0.5, 0.62], "over": 0.5, "metal": 0.9}, "wall": "clap", "window": [1.0, 1.7], "grid": 2, "shutters": 0.5, "porch": "stacked", "chimney": 0.2, "garage": 0, "high": 2.95, "base": 1.9, "dye": [[206, 216, 214], [226, 220, 200], [182, 204, 206], [214, 198, 170], [236, 234, 226], [190, 206, 186]]},
   "courthouse": {"accents": [[30, 38, 34], [34, 52, 42], [26, 28, 32], [46, 70, 58], [92, 30, 28], [38, 50, 72], [84, 110, 112]], "make": 3, "w": [20.5, 25.0], "d": [15.0, 18.0], "floors": 2, "plan": "court", "use": "courthouse", "roof": {"type": "hip", "pitch": [0.34, 0.42], "over": 0.55, "metal": 0.5}, "wall": "brick", "window": [1.15, 2.5], "grid": 4, "shutters": 0, "porch": "temple", "chimney": 0, "garage": 0, "high": 4.5, "base": 1.1, "cupola": 1, "dye": [[144, 72, 54], [156, 92, 70], [168, 130, 104]]},
   "baptist": {"accents": [[30, 38, 34], [34, 52, 42], [26, 28, 32], [46, 70, 58], [92, 30, 28], [38, 50, 72], [84, 110, 112]], "make": 3, "w": [12.0, 14.5], "d": [21.0, 26.0], "floors": 1, "high": 6.0, "plan": "church", "use": "church", "roof": {"type": "gable", "pitch": [0.72, 0.85], "over": 0.35, "front": 1}, "wall": "brick", "window": [1.05, 3.4], "grid": 4, "porch": "temple", "steeple": 1, "base": 0.9, "dye": [[134, 72, 54], [146, 84, 62], [120, 62, 50], [158, 104, 80]]},
-  "alpine": {"make": 6, "w": [7.6, 11.0], "d": [13.0, 16.0], "floors": [2, 3], "plan": "shop", "use": "shop", "roof": {"type": "gable", "pitch": [0.85, 1.0], "over": 0.5, "front": 1}, "wall": "stucco", "window": [0.95, 1.35], "grid": 4, "shutters": 0.8, "porch": "none", "chimney": 0.4, "front": "shop", "timber": 1, "high": 3.1, "dye": [[238, 234, 222], [232, 224, 204], [240, 236, 228], [226, 208, 176], [214, 222, 214]], "accents": [[74, 50, 34], [60, 40, 28], [92, 62, 40], [50, 62, 44]]}
+  "alpine": {"make": 6, "w": [7.6, 11.0], "d": [13.0, 16.0], "floors": [2, 3], "plan": "shop", "use": "shop", "roof": {"type": "gable", "pitch": [0.85, 1.0], "over": 0.5, "front": 1}, "wall": "stucco", "window": [0.95, 1.35], "grid": 4, "shutters": 0.8, "porch": "none", "chimney": 0.4, "front": "shop", "timber": 1, "high": 3.1, "dye": [[238, 234, 222], [232, 224, 204], [240, 236, 228], [226, 208, 176], [214, 222, 214]], "accents": [[74, 50, 34], [60, 40, 28], [92, 62, 40], [50, 62, 44]]},
+  "cbs": {"accents": [[60, 132, 130], [44, 96, 92], [236, 232, 222], [196, 96, 72], [70, 112, 150], [110, 136, 92], [120, 72, 48]], "make": 5, "w": [13.0, 17.6], "d": [8.6, 10.4], "floors": 1, "plan": "ranch", "roof": {"type": "hip", "pitch": [0.26, 0.34], "over": 0.65}, "wall": "stucco", "window": [1.5, 1.2], "grid": 2, "shutters": 0.35, "porch": "deep", "chimney": 0, "garage": 0.75, "dye": [[238, 232, 214], [242, 222, 186], [232, 200, 176], [206, 224, 214], [240, 238, 230], [244, 232, 190], [212, 222, 232], [226, 208, 190]], "tiles": [[214, 210, 200], [198, 192, 180], [232, 230, 222], [168, 92, 62], [128, 120, 110], [186, 120, 84]]},
+  "conch": {"accents": [[46, 96, 84], [40, 74, 96], [52, 110, 120], [240, 238, 230], [150, 60, 48], [34, 52, 42]], "make": 4, "w": [7.2, 9.4], "d": [9.5, 12.4], "floors": 2, "plan": "hall", "roof": {"type": "gable", "pitch": [0.52, 0.66], "over": 0.5, "front": 1, "metal": 1}, "wall": "clap", "window": [0.95, 1.75], "grid": 2, "shutters": 1, "porch": "stacked", "chimney": 0, "garage": 0, "high": 3.1, "base": 0.75, "trim": 1.5, "dye": [[242, 240, 234], [240, 238, 230], [244, 232, 196], [240, 206, 196], [200, 224, 214], [206, 220, 234], [242, 240, 234], [238, 214, 170]], "tiles": [[186, 190, 190], [204, 206, 204], [150, 154, 154]]}
  },
  "mix": {
   "suburb": {
@@ -48,7 +50,10 @@
    "sun": {"stucco": 6, "stucco2": 4, "ranch": 1},
    "georgia": {"brickranch": 6, "brickhouse": 4, "ranch": 2, "colonial": 2, "craftsman": 1},
    "lowcountry": {"raised": 4, "brickranch": 4, "ranch": 2, "colonial": 1, "craftsman": 1},
-   "highland": {"cabin": 3, "ranch": 3, "brickranch": 2, "craftsman": 2, "farmhouse": 1}
+   "highland": {"cabin": 3, "ranch": 3, "brickranch": 2, "craftsman": 2, "farmhouse": 1},
+   "florida": {"stucco": 4, "stucco2": 3, "cbs": 5},
+   "northflorida": {"brickranch": 3, "ranch": 3, "cbs": 2, "raised": 1.4, "craftsman": 1, "brickhouse": 1},
+   "keys": {"raised": 3, "conch": 4, "cbs": 2, "trailer": 0.4}
   },
   "inner": {
    "east": {"triple": 6, "victorian": 3, "cape": 1},
@@ -58,7 +63,10 @@
    "sun": {"stucco": 4, "craftsman": 3, "ranch": 2},
    "georgia": {"craftsman": 5, "victorian": 2, "shotgun": 1.7, "brickranch": 1.6, "brickhouse": 1, "antebellum": 0.3},
    "lowcountry": {"victorian": 3, "craftsman": 3, "shotgun": 3, "raised": 2, "antebellum": 0.5},
-   "highland": {"craftsman": 4, "victorian": 2, "cabin": 2}
+   "highland": {"craftsman": 4, "victorian": 2, "cabin": 2},
+   "florida": {"cbs": 4, "stucco": 3, "craftsman": 2, "conch": 0.4},
+   "northflorida": {"craftsman": 4, "shotgun": 1.5, "raised": 1.4, "victorian": 1.5, "cbs": 1.2, "antebellum": 0.3},
+   "keys": {"conch": 6, "shotgun": 2, "raised": 1}
   },
   "rural": {
    "east": {"farmhouse": 6, "cape": 2, "colonial": 1},
@@ -68,14 +76,18 @@
    "sun": {"ranch": 3, "stucco": 2, "trailer": 4},
    "georgia": {"farmhouse": 3, "brickranch": 4, "trailer": 3, "shotgun": 1.2, "antebellum": 0.4},
    "lowcountry": {"raised": 2, "brickranch": 3, "trailer": 3, "farmhouse": 1, "shotgun": 1},
-   "highland": {"cabin": 4, "farmhouse": 2, "ranch": 2, "trailer": 2}
+   "highland": {"cabin": 4, "farmhouse": 2, "ranch": 2, "trailer": 2},
+   "florida": {"trailer": 4, "cbs": 3, "raised": 1, "ranch": 2, "farmhouse": 0.5},
+   "northflorida": {"trailer": 3, "brickranch": 3, "farmhouse": 2, "raised": 1.2, "ranch": 2},
+   "keys": {"raised": 3, "trailer": 2}
   },
   "strip": {
    "east": {"gas": 2, "diner": 2, "strip": 3, "burger": 3, "motel": 1},
    "south": {"gas": 3, "strip": 3, "burger": 4, "motel": 2, "church": 1},
    "midwest": {"gas": 2, "diner": 2, "strip": 3, "burger": 3, "motel": 1},
    "west": {"gas": 2, "strip": 3, "burger": 3, "motel": 2},
-   "sun": {"gas": 2, "strip": 4, "burger": 3, "motel": 2}
+   "sun": {"gas": 2, "strip": 4, "burger": 3, "motel": 2},
+   "florida": {"gas": 2, "strip": 4, "burger": 3, "motel": 3}
   },
   "ward": {
    "east": {"rowhouse": 5, "rowstucco": 4, "victorian": 0.6}
@@ -83,7 +95,8 @@
   "church": {
    "east": {"church": 1},
    "south": {"baptist": 3, "church": 2},
-   "highland": {"church": 3, "baptist": 1}
+   "highland": {"church": 3, "baptist": 1},
+   "florida": {"baptist": 2, "church": 1}
   }
  }
 }

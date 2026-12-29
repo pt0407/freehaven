@@ -2,6 +2,7 @@
 // name of the city, as Atlanta's do; behind them glass, and inside a court with
 // seats up both sides. The doors are open.
 import { K, TAU, mix, rect, circle, oval, grow } from './kit.js';
+import { by, stall, wallbits } from './fit.js';
 
 export default function* arena(k) {
   const { site, far } = k, [red, dark, gold] = site.colours, W = 158, D = 124, H = 31, V = -14, front = V + D / 2, n = far ? 28 : 72, body = oval(0, V, W / 2, D / 2, 5, n);
@@ -35,6 +36,7 @@ export default function* arena(k) {
   k.solid(body, H, door);
   k.box(0, front + 3, 30, 6, 5, 5.7, dark, K.PANEL); k.sign('MAIN ENTRANCE', 0, 5.05, front + 6.05, 0, 10, 0.6, { ink: '#fff', lit: 1, day: 0.3 });
   k.enter(0.24); yield;
+  for (const s of [-1, 1]) { k.item('turnstiles', s * 4.4, front - 5, 0, { words: '4', far: true }); k.item('security', s * 6.2, front - 1.5 - 9, 0, { far: true }); k.item('totem', s * 9.4, front - 4, 0, { words: 'SECTIONS' }); }
   const inside = body.map(([u, v]) => [u * 0.994, V + (v - V) * 0.993]);
   k.skin([0, H].map((y) => inside.map(([u, v]) => [u, y, v])).map((r) => r), '#6f7277', K.PANEL, { closed: true, toward: [0, 10, V], inward: true });
   // (the doorway again, in that skin's place, is dark glass drawn open: the way in)
@@ -84,7 +86,7 @@ export default function* arena(k) {
   // banners won long ago
   for (let q = 0; q < 8; q++) k.sheet([[(q - 3.5) * 4.4 - 1.4, H - 6, V - 24], [(q - 3.5) * 4.4 + 1.4, H - 6, V - 24], [(q - 3.5) * 4.4 + 1.4, H - 1.5, V - 24], [(q - 3.5) * 4.4 - 1.4, H - 1.5, V - 24]], q % 2 ? red : gold, K.PLAIN);
   // round the back of the seats: stalls, and a strip of light
-  for (let q = 0; q < 10; q++) { const t = (q + 0.5) / 10 * TAU, u = Math.cos(t) * 41, v = V + Math.sin(t) * 34.5; if (v > V + 26 && Math.abs(u) < 12) continue; const yaw = Math.atan2(Math.cos(t), Math.sin(t)); k.bar(u, v, 6, 2.6, -yaw, 0, 3.4, '#33363b', K.PANEL); k.sign(['COURTSIDE GRILL', 'TALON TEES', 'HOT WINGS', 'SWEET TEA CO', 'NACHO CART'][q % 5], u + Math.sin(yaw) * 1.36, 2.6, v + Math.cos(yaw) * 1.36, yaw, 5.4, 0.6, { ink: gold, lit: 1, day: 0.6 }); k.solid(circle(u, v, 3, 8), 3.4); }
+  for (let q = 0; q < 10; q++) { const t = (q + 0.5) / 10 * TAU, bend = (x, r) => Math.sign(x) * Math.abs(x) ** (2 / 4.6) * r, u = bend(Math.cos(t), 41.2), v = V + bend(Math.sin(t), 34.7); if (v > V + 26 && Math.abs(u) < 12) continue; const yaw = Math.atan2(Math.sign(u) * (Math.abs(u) / 41.2) ** 3.6 / 41.2, Math.sign(v - V) * (Math.abs(v - V) / 34.7) ** 3.6 / 34.7); stall(k, u, v, yaw, ['COURTSIDE GRILL', 'TALON TEES', 'HOT WINGS', 'SWEET TEA CO', 'NACHO CART'][q % 5], { L: 6, tables: 3, seed: q % 3 }); { const [a, b] = by(u, v, yaw, 6.4, -1.2); wallbits(k, a, b, yaw, { set: q % 2 ? ['bintrio', 'waterfountain'] : ['vending', 'bintrio'] }); const [c, d] = by(u, v, yaw, -5.9, -1.2); if (q % 5 === 1 || q % 5 === 3) k.item('jerseywall', c, d, yaw, { words: `4 ${red} ${gold}`, far: true, seed: q % 3 }); } }
   for (let q = 0; q < 40; q++) { const t = q / 40 * TAU; k.bar(Math.cos(t) * 52, V + Math.sin(t) * 44, 0.35, 5, t, 9.4, 9.5, '#fff2d6', K.LAMP); }
   k.leave(); yield;
   for (const s of [-1, 1]) for (let q = 0; q < 5; q++) { k.item('planterbox', s * (18 + q * 11), k.d / 2 - 7, 0); k.item('bollard', s * (3 + q * 3), k.d / 2 - 2, 0); }

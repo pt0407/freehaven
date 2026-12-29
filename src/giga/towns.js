@@ -11,6 +11,9 @@ import { holds, blocksOff } from './sights.js';
 export const GRID = { grid: [200, 100, 8], old: [150, 92, 52], sprawl: [232, 108, 66], hills: [170, 96, 44], beach: [200, 100, 10], delta: [180, 96, 40], ward: [112, 96, 34], town: [176, 104, 12] };
 const SOUTH = { trees: ['Oak', 'Magnolia', 'Pecan', 'Pine', 'Peachtree', 'Dogwood', 'Hickory', 'Sweetgum', 'Cedar', 'Poplar', 'Azalea', 'Camellia', 'Walnut', 'Mimosa', 'Holly', 'Sycamore', 'Cherokee', 'Myrtle', 'Willow', 'Laurel'], middle: ['Court', 'Church', 'College', 'Broad', 'Jackson', 'Jefferson', 'Depot', 'Lee', 'Forsyth', 'Commerce'],
   people: ['Oglethorpe', 'Troup', 'Pulaski', 'Crawford', 'Washington', 'Gwinnett', 'Hall', 'Walton', 'Early', 'Jackson', 'Baldwin', 'Clayton', 'Carver', 'Abernathy', 'Clarke', 'Lamar', 'Greene', 'Habersham', 'Telfair', 'Bacon'] };
+const FLORIDA = { trees: ['Palm', 'Palmetto', 'Orange', 'Oak', 'Magnolia', 'Hibiscus', 'Citrus', 'Pine', 'Mango', 'Coconut', 'Royal Palm', 'Cypress', 'Seagrape', 'Jasmine', 'Lime', 'Banyan', 'Poinciana', 'Camphor', 'Tangelo', 'Bougainvillea'],
+  middle: ['Ocean', 'Bay', 'Central', 'Orange', 'Park', 'Citrus', 'Flagler', 'Lake', 'Church', 'Commerce'],
+  people: ['Flagler', 'Plant', 'DeSoto', 'Ponce de Leon', 'Menendez', 'Osceola', 'Jackson', 'Gilchrist', 'Collier', 'Hendry', 'Call', 'Broward', 'Gadsden', 'Marion', 'Bethune', 'Tuttle', 'Brickell', 'Bloxham', 'Dade', 'Hernando'] };
 // Savannah's squares, row by row: which street each row lies below, and from the west
 const WARDS = new Map([[1, 'Franklin,Ellis,Johnson,Reynolds,Warren'], [4, 'Liberty,Telfair,Wright,Oglethorpe,Columbia'], [7, 'Elbert,Orleans,Chippewa,Crawford,=Colonial Park'], [9, ',Pulaski,Madison,Lafayette,Troup'], [11, ',Chatham,Monterey,Calhoun,Whitefield']].map(([j, s]) => [j, s.split(',')]));
 const TREES = ['Oak', 'Maple', 'Elm', 'Pine', 'Cedar', 'Walnut', 'Chestnut', 'Birch', 'Spruce', 'Willow', 'Ash', 'Cherry', 'Poplar', 'Magnolia', 'Laurel', 'Hickory', 'Sycamore', 'Linden', 'Dogwood', 'Juniper'];
@@ -18,6 +21,9 @@ const PEOPLE = ['Washington', 'Jefferson', 'Lincoln', 'Franklin', 'Madison', 'Ja
 const nth = (n) => `${n}${n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
 const WIDTHS = [30, 11.5, 8.4];           // interstate, highway, country road
 
+// how high a downtown goes, by thousands of people: a city of half a million has a
+// few buildings of ten floors, not a skyline
+const peakOf = (pop) => 6 + Math.sqrt(pop) * (1.15 + 1.45 * Math.max(0, Math.min(1, (pop - 400) / 3600)));
 const TANKS = new Set(['NY', 'IL']);      // where a roof has a wooden water tank
 export class Towns {
   // `exits` are the baked junctions (junctions.js)
@@ -28,10 +34,10 @@ export class Towns {
     this.states = giga.states;
     this.places = [];
     this.index = new Map();
-    this.deep = giga.states.findIndex((s) => s.id === 'GA');
+    this.deep = giga.states.findIndex((s) => s.id === 'GA'); this.sunny = giga.states.findIndex((s) => s.id === 'FL'); this.own = new Map([[this.deep, SOUTH], [this.sunny, FLORIDA]]);
     for (const c of giga.cities) {
       const state = giga.states.findIndex((s) => s.id === c.state);
-      this.#file({ name: c.name, city: true, kind: c.kind, x: c.x * 1000, z: c.z * 1000, r: c.r * 1000, pop: c.pop, state, region: this.region(state, c.x * 1000, c.z * 1000), core: 320 + 10.5 * Math.sqrt(c.pop), peak: c.peak || 34 + 2.5 * Math.sqrt(c.pop), turn: c.turn, names: c.names,
+      this.#file({ name: c.name, city: true, kind: c.kind, x: c.x * 1000, z: c.z * 1000, r: c.r * 1000, pop: c.pop, state, region: this.region(state, c.x * 1000, c.z * 1000), core: 320 + 10.5 * Math.sqrt(c.pop), peak: c.peak || peakOf(c.pop), turn: c.turn, names: c.names,
         // the other skylines a big one has: [name, x, z, core, height]
         centres: c.centres?.map(([name, x, z, core, peak]) => ({ name, u: x * 1000, v: z * 1000, x: (c.x + x) * 1000, z: (c.z + z) * 1000, core, peak })) });
     }
@@ -66,11 +72,12 @@ export class Towns {
     for (const p of this.places) { p.turn ??= p.city && p.kind !== 'old' ? 0 : chance(Math.round(p.x), Math.round(p.z), 3) * 3; p.seed = (Math.round(p.x) * 31 + Math.round(p.z)) | 0; p.cos = Math.cos(p.turn); p.sin = Math.sin(p.turn); [p.bu, p.bv, p.bend] = GRID[p.kind]; p.nodes = new Map(); }
     // the places a city is known by have blocks of their own
     this.sights = sights;
-    for (const s of sights) { const p = this.places.find((q) => q.city && q.name === s.city && this.states[q.state].id === s.state); if (p) (p.sights ||= []).push(s); }
+    for (const s of sights) { if (s.wild) continue; const p = this.places.find((q) => q.city && q.name === s.city && this.states[q.state].id === s.state); if (p) (p.sights ||= []).push(s); }
   }
 
-  // what people build there: by the state, and in Georgia by the lie of the land too
+  // what people build there: by the state, in Georgia by the lie of the land too, in Florida by how far south
   region(state, x, z) {
+    if (state === this.sunny) return z > 1336000 ? 'keys' : z < 1012000 ? 'northflorida' : 'florida';
     if (state !== this.deep) return REGIONS[this.states[state].id] || 'midwest';
     const a = this.land.at(x, z, {}); return a.sea < 42 ? 'lowcountry' : a.amp > 200 || (a.amp > 40 && a.y > 430) ? 'highland' : 'georgia';
   }
@@ -168,14 +175,18 @@ export class Towns {
     const width = main ? (p.city ? 20 : 13) : a.d < p.core ? 14 : p.city && a.d < p.core * 3 ? 11 : 9.4;
     // round Forsyth Park, and nothing through it
     if (p.kind === 'ward' && ((way && i === 0 && j >= 12 && j < 16) || (!way && (i === 0 || i === -1) && j > 12 && j < 16))) return null;
-    const south = p.state === this.deep && SOUTH, n = Math.abs(line), name = p.names?.[way ? 'v' : 'h']?.[line] || (south ? this.#southern(p, way, line, main, n, south) : way ? `${main && p.city ? 'N ' : ''}${line ? TREES[(n * 7 + (line < 0 ? 3 : 0) + p.seed % 7 + 7) % 20] : 'Center'} ${main ? 'Ave' : n % 3 ? 'St' : 'Ln'}`
+    const south = this.own.get(p.state), n = Math.abs(line), name = p.names?.[way ? 'v' : 'h']?.[line] || (south ? this.#southern(p, way, line, main, n, south) : way ? `${main && p.city ? 'N ' : ''}${line ? TREES[(n * 7 + (line < 0 ? 3 : 0) + p.seed % 7 + 7) % 20] : 'Center'} ${main ? 'Ave' : n % 3 ? 'St' : 'Ln'}`
       : line === 0 ? 'Main St' : main ? `${PEOPLE[(n / 6 * 3 + (line < 0 ? 1 : 0) + Math.abs(p.seed)) % 20]} Blvd` : `${line < 0 ? 'S ' : ''}${nth(n)} St`);
     return { a, b, width, main, name, walk: a.d < p.core * 1.3 ? 4.2 : 2.2 };
   }
 
   // what a Georgia town plants along its pavements, as the tens of a tree's size (woods.js):
   // live oaks and palms by the sea, willow oaks and maples elsewhere
-  #shade(p, r1, r2) { return p.state !== this.deep ? 0 : p.region === 'lowcountry' ? (r1 < 0.72 ? 70 : r1 < 0.86 ? 30 : 40) : r2 < 0.66 ? 40 : 10; }
+  // live oaks still in the north of Florida, then royal palms, sabals, and coconuts by the sea
+  #shade(p, r1, r2) {
+    if (p.state === this.sunny) { const sea = p.kind === 'beach' || p.sort === 'b'; return p.region === 'northflorida' ? (r1 < 0.52 ? 70 : r1 < 0.84 ? 100 : 40) : p.region === 'keys' ? (r1 < 0.55 ? 120 : r1 < 0.75 ? 100 : r1 < 0.88 ? 110 : 30) : sea ? (r1 < 0.34 ? 120 : r1 < 0.62 ? 110 : r1 < 0.86 ? 100 : 70) : r1 < 0.32 ? 110 : r1 < 0.6 ? 100 : r1 < 0.86 ? 70 : 30; }
+    return p.state !== this.deep ? 0 : p.region === 'lowcountry' ? (r1 < 0.72 ? 70 : r1 < 0.86 ? 30 : 40) : r2 < 0.66 ? 40 : 10;
+  }
 
   // the names a Georgia town gives its streets
   #southern(p, way, line, main, n, { trees, middle, people }) {
@@ -197,6 +208,14 @@ export class Towns {
     i0 = Math.max(Math.floor(i0) - 2, -Math.ceil(far / p.bu)); i1 = Math.min(Math.ceil(i1) + 2, Math.ceil(far / p.bu));
     j0 = Math.max(Math.floor(j0) - 2, -Math.ceil(far / p.bv)); j1 = Math.min(Math.ceil(j1) + 2, Math.ceil(far / p.bv));
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) yield [i, j];
+  }
+
+  // the blocks of a city's middle that are really built on, corner by corner, out to `far` from it
+  *paved(p, x0, z0, x1, z1, far) {
+    for (const [i, j] of this.grid(p, x0, z0, x1, z1)) {
+      const ring = [this.corner(p, i, j), this.corner(p, i + 1, j), this.corner(p, i + 1, j + 1), this.corner(p, i, j + 1)];
+      if (ring.every((c) => c.inside) && Math.hypot(ring[0].x - p.x, ring[0].z - p.z) < far) yield ring;
+    }
   }
 
   streets(x0, z0, x1, z1) {
@@ -300,7 +319,7 @@ export class Towns {
     const spot = (s, t) => [mix(mix(a.x, b.x, s), mix(d.x, c.x, s), t), mix(mix(a.z, b.z, s), mix(d.z, c.z, s), t)];
     const L = Math.hypot(b.x - a.x, b.z - a.z), D = Math.hypot(d.x - a.x, d.z - a.z), set = (s) => (s ? s.width / 2 + s.walk + 0.3 : 1.5);
     const s0 = set(left) / L, s1 = 1 - set(right) / L, t0 = set(top) / D, t1 = 1 - set(low) / D, rise = Math.max(0, 1 - from / (p.core * 1.15));
-    const south = p.state === this.deep, small = p.kind === 'ward' ? 13 : south && rise < 0.62 && peak < 150 ? 17 : 0, many = Math.max(1, Math.round((s1 - s0) * L / (small || (rise > 0.35 ? 44 : 30)))), rows = rise > 0.6 && chance(i, j, p.seed + 20) < 0.4 ? 1 : 2;
+    const south = this.own.has(p.state), sunny = p.state === this.sunny, small = p.kind === 'ward' ? 13 : south && rise < 0.62 && peak < 150 ? 17 : 0, big = Math.min(1, peak / 60), many = Math.max(1, Math.round((s1 - s0) * L / (small || (rise > 0.35 ? 44 : 30)))), rows = rise > 0.6 && chance(i, j, p.seed + 20) < 0.4 ? 1 : 2;
     // a tree every few yards along the kerb, most of them still standing
     if (trees) [[a, b, top], [b, c, right], [c, d, low], [d, a, left]].forEach(([e, f, s], q) => {
       if (!s || s.walk < 4.2) return;
@@ -313,13 +332,13 @@ export class Towns {
       const gap = r(1) < 0.3 ? 2 / L : 0.02 / L, u0 = mix(s0, s1, n / many) + gap, u1 = mix(s0, s1, (n + 1) / many) - gap, v0 = rows === 1 ? t0 : m ? mix(t0, t1, 0.52) : t0, v1 = rows === 1 ? t1 : m ? t1 : mix(t0, t1, 0.48);
       const ring = [spot(u0, v0), spot(u1, v0), spot(u1, v1), spot(u0, v1)], x = (ring[0][0] + ring[2][0]) / 2, z = (ring[0][1] + ring[2][1]) / 2;
       if (!clear(x, z, 24)) continue;
-      const tall = small ? 7.4 + 8.5 * r(2) + (r(3) > 0.965 ? peak : 0) : 10 + 12 * r(2) + peak * rise ** 1.3 * (0.25 + 1.15 * r(3) ** 2.2) + (rise > 0.72 && r(4) < 0.12 ? peak * 0.7 : 0), floors = Math.max(2, Math.round(tall / 3.5));
-      const old = p.kind === 'old' || p.kind === 'delta' || p.kind === 'ward', style = (TANKS.has(this.states[p.state]?.id) ? 0 : 64) | (floors > 14 ? [7, 8, 7, 6, 3][Math.floor(r(5) * 5)] : floors > 7 ? [6, 8, 3, 0, 7][Math.floor(r(5) * 5)] : [0, 1, 4, old ? 5 : 6, 9][Math.floor(r(5) * 5)]);
-      const tone = [[150, 84, 66], [176, 160, 134], [196, 188, 170], [128, 72, 58], [146, 150, 152], [108, 116, 126], [204, 196, 178]][floors > 15 || (style & 63) > 5 ? [1, 2, 4, 5, 5, 6, 4][Math.floor(r(6) * 7)] : Math.floor(r(6) * 7)];
+      const tall = small ? 7.4 + 8.5 * r(2) + (r(3) > 0.965 ? peak : 0) : mix(6, 10, big) + mix(5, 12, big) * r(2) + peak * rise ** 1.3 * (0.25 + 1.15 * r(3) ** 2.2) + (rise > 0.72 && r(4) < 0.12 ? peak * 0.7 : 0), floors = Math.max(2, Math.round(tall / 3.5));
+      const old = p.kind === 'old' || p.kind === 'delta' || p.kind === 'ward', style = (TANKS.has(this.states[p.state]?.id) ? 0 : 64) | (floors > 14 ? [7, 8, 7, 6, 3][Math.floor(r(5) * 5)] : floors > 7 ? [6, 8, 3, 0, 7][Math.floor(r(5) * 5)] : [0, 1, 4, old ? 5 : 6, 9][Math.floor(r(5) * 5)]), look = sunny ? 64 | (floors > 13 ? [13, 13, 7, 13, 8][Math.floor(r(5) * 5)] : floors > 6 ? [13, 8, 6, 13, 7][Math.floor(r(5) * 5)] : [8, 6, 1, 8, 4][Math.floor(r(5) * 5)]) : style;
+      const tone = sunny ? (floors > 6 ? [[238, 236, 230], [230, 224, 210], [242, 241, 236], [218, 204, 182], [224, 230, 232]] : [[240, 226, 200], [236, 204, 186], [204, 224, 214], [244, 236, 214], [226, 190, 160], [206, 222, 230], [240, 240, 234]])[Math.floor(r(6) * (floors > 6 ? 5 : 7))] : [[150, 84, 66], [176, 160, 134], [196, 188, 170], [128, 72, 58], [146, 150, 152], [108, 116, 126], [204, 196, 178]][floors > 15 || (style & 63) > 5 ? [1, 2, 4, 5, 5, 6, 4][Math.floor(r(6) * 7)] : Math.floor(r(6) * 7)];
       // the tallest step in toward the top
-      if (floors > 36 && r(9) < 0.75) for (const [k, up] of [[0.86, 0.9], [0.66, 1]]) towers.push({ ring: ring.map(([a, b]) => [mix(x, a, k), mix(z, b, k)]), height: Math.round(floors * up) * 3.5 + 1, floors: Math.round(floors * up), style, rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
+      if (floors > 36 && r(9) < 0.75) for (const [k, up] of [[0.86, 0.9], [0.66, 1]]) towers.push({ ring: ring.map(([a, b]) => [mix(x, a, k), mix(z, b, k)]), height: Math.round(floors * up) * 3.5 + 1, floors: Math.round(floors * up), style: look, rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
       const top1 = floors > 36 && r(9) < 0.75 ? Math.round(floors * 0.78) : floors;
-      towers.push({ ring, height: top1 * 3.5 + 1, floors: top1, style: style | (r(7) < (floors < 9 ? 0.7 : 0.6) ? 128 : 0), rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
+      towers.push({ ring, height: top1 * 3.5 + 1, floors: top1, style: look | (r(7) < (floors < 9 ? 0.7 : 0.6) ? 128 : 0), rgb: tone, seed: Math.floor(r(8) * 99991), x, z });
     }
   }
 

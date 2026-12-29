@@ -3,6 +3,7 @@
 // draws the same windows in the same places.
 import { WIDE } from '../scale.js';
 import * as THREE from 'three';
+import { rooms, plates, LOOK, TOLD } from '../glimpse/index.js';
 import { materials, M, TILE } from './textures.js';
 import { REACH, PANE } from './soup.js';
 
@@ -49,71 +50,38 @@ diffuseColor.rgb = mix(diffuseColor.rgb * texel.rgb * 1.99, mortar, texel.a * 0.
   return material;
 }
 
-// what is seen through a pane: a box of a room, worked out per pixel
-const ROOM = `
-float rnd(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
-vec3 roomSeen(vec3 ray, vec3 n, vec2 at, vec4 pane, vec2 kind, out float lamp) {
-  vec3 t = vec3(n.z, 0.0, -n.x);
-  vec3 d = vec3(dot(ray, t), ray.y, max(0.02, -dot(ray, n)));
-  float seed = kind.x, use = kind.y;
-  float side = use > 0.5 ? 1.4 : 0.35 + rnd(seed) * 1.1;
-  float depth = use > 0.5 && use < 1.5 ? 5.5 : 2.8 + rnd(seed + 1.0) * 2.4;
-  vec3 lo = vec3(-side, -pane.z, 0.0), hi = vec3(pane.x + side, pane.w - pane.z, depth);
-  vec3 p = vec3(at, 0.0);
-  vec3 far = vec3(d.x > 0.0 ? hi.x : lo.x, d.y > 0.0 ? hi.y : lo.y, hi.z);
-  vec3 k = (far - p) / (d + vec3(1e-4));
-  float reach = min(min(abs(k.x), abs(k.y)), k.z);
-  vec3 q = p + d * reach;
-  vec3 wallColour = 0.25 + 0.55 * vec3(rnd(seed + 2.0), rnd(seed + 3.0), rnd(seed + 4.0));
-  wallColour = mix(wallColour, vec3(0.72, 0.66, 0.55), 0.55);
-  vec3 c;
-  if (reach == k.z) {
-    c = wallColour * 0.85;
-    vec2 w = vec2((q.x - lo.x) / (hi.x - lo.x), (q.y - lo.y) / (hi.y - lo.y));
-    if (use > 0.5 && use < 1.5) {
-      // shelf boards with jars, boxes and bottles of different heights
-      float rows = w.y * 6.0, items = w.x * (hi.x - lo.x) * 6.0;
-      float n = floor(items) + floor(rows) * 57.0 + seed;
-      float tall = 0.25 + rnd(n) * 0.55;
-      vec3 goods = mix(vec3(rnd(n + 1.0), rnd(n + 2.0), rnd(n + 3.0)), vec3(0.45, 0.3, 0.18), 0.55);
-      if (w.y < 0.82) {
-        if (fract(rows) < 0.08) c = vec3(0.2, 0.13, 0.08);
-        else if (fract(rows) < 0.08 + tall * 0.8 && abs(fract(items) - 0.5) < 0.28 + rnd(n + 4.0) * 0.18) c = goods * (0.55 + 0.45 * fract(items));
-        else c *= 0.6;
-      }
-    } else {
-      // a picture, and a piece of furniture against the wall
-      float px = 0.2 + rnd(seed + 5.0) * 0.5;
-      if (abs(w.x - px) < 0.1 && abs(w.y - 0.62) < 0.1) c = vec3(0.12, 0.2, 0.28) + rnd(seed + 6.0) * 0.3;
-      if (abs(w.x - (1.0 - px)) < 0.17 && w.y < 0.34) c = vec3(0.19, 0.11, 0.06) * (0.8 + rnd(seed + 7.0));
-    }
-  } else if (reach == abs(k.y)) {
-    c = d.y > 0.0 ? vec3(0.72) : vec3(0.24, 0.15, 0.09) * (0.85 + 0.3 * step(0.5, fract(q.x * 6.0)));
-  } else c = wallColour * 0.62;
-  // corners are darker
-  c *= 0.55 + 0.45 * smoothstep(0.0, 0.5, min(q.y - lo.y, depth - q.z + 0.3));
-  c *= 1.0 - 0.45 * q.z / depth;
-  lamp = smoothstep(2.6, 0.0, length(vec3(q.x - pane.x * 0.5, q.y - (hi.y - 0.25), q.z - depth * 0.45))) + 0.35;
-  return c;
-}`;
+// What is seen through a pane is in glimpse/index.js.
+// who has a light on: the share of homes, of offices and of shops, and a clock in
+// seconds. look.js moves it with the hour, so a street goes dark window by window
+export const AWAKE = { value: new THREE.Vector4(0.4, 0.8, 1, 0) };
+const SHARE = [
+  [0, 0.2, 0.08, 0.36], [1.5, 0.1, 0.05, 0.28], [4.5, 0.05, 0.05, 0.26], [6.2, 0.22, 0.14, 0.42], [7.5, 0.42, 0.6, 0.85], [9, 0.24, 0.95, 1], [16.5, 0.3, 0.95, 1],
+  [18.5, 0.56, 0.78, 1], [20, 0.7, 0.42, 0.98], [21.5, 0.66, 0.22, 0.84], [23, 0.4, 0.12, 0.5], [24, 0.2, 0.08, 0.36],
+];
+export function awake(hour, time) {
+  let i = 1;
+  while (i < SHARE.length - 1 && SHARE[i][0] < hour) i++;
+  const a = SHARE[i - 1], b = SHARE[i], k = Math.min(1, Math.max(0, (hour - a[0]) / (b[0] - a[0]))), at = (n) => a[n] + (b[n] - a[n]) * k;
+  AWAKE.value.set(at(1), at(2), at(3), time % 1000);
+}
 
 export function glassMaterial(night) {
   const material = new THREE.MeshStandardMaterial({ color: 0x131c27, roughness: 0.03, metalness: 0.5, envMapIntensity: 1.1 });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.night = night;
+    shader.uniforms.night = night; shader.uniforms.awake = AWAKE;
+    shader.uniforms.rooms = rooms; shader.uniforms.plates = plates;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 pane;\nattribute vec2 kind;\nvarying vec4 vPane;\nvarying vec2 vKind;\nvarying vec2 vAt2;\nvarying vec3 vSpot;\nvarying vec3 vFace;')
+      .replace('#include <common>', '#include <common>\nattribute vec4 pane;\nattribute vec2 kind;\nvarying vec4 vPane;\nvarying vec3 vRoom;\nvarying vec2 vKind;\nvarying vec2 vAt2;\nvarying vec3 vSpot;\nvarying vec3 vFace;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-vPane = pane * ${PANE.toFixed(1)}; vKind = kind; vAt2 = uv * ${PANE.toFixed(1)};
+vPane = pane * ${PANE.toFixed(1)}; vAt2 = uv * ${PANE.toFixed(1)};${TOLD}
 vSpot = (modelMatrix * vec4(position, 1.0)).xyz;
 vFace = normalize(mat3(modelMatrix) * normal);`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float night;\nvarying vec4 vPane;\nvarying vec2 vKind;\nvarying vec2 vAt2;\nvarying vec3 vSpot;\nvarying vec3 vFace;\n${ROOM}`)
+      .replace('#include <common>', `#include <common>\nuniform float night;\nuniform vec4 awake;\nvarying vec4 vPane;\nvarying vec3 vRoom;\nvarying vec2 vKind;\nvarying vec2 vAt2;\nvarying vec3 vSpot;\nvarying vec3 vFace;\n${LOOK}`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 {
-  float lamp;
-  vec3 seen = roomSeen(normalize(vSpot - cameraPosition), normalize(vFace), vAt2, vPane, vKind, lamp);
   float seed = vKind.x, use = vKind.y;
+  vec3 seen = roomSeen(normalize(vSpot - cameraPosition), normalize(vFace), vAt2, vPane, vKind, vRoom);
   vec2 w = vAt2 / vPane.xy;
   // blinds pulled part of the way down, or curtains to either side
   float dress = rnd(seed + 8.0);
@@ -126,22 +94,30 @@ vFace = normalize(mat3(modelMatrix) * normal);`);
       seen = mix(seen, cloth * covered * 0.8, step(0.01, covered));
     }
   }
-  float on = step(0.66, rnd(seed + 12.0));
-  if (use > 0.5) on = 1.0;
-  vec3 warm = mix(vec3(1.0, 0.62, 0.3), vec3(0.72, 0.82, 1.0), step(0.82, rnd(seed + 13.0)));
+  // on until its own bedtime, or until the cleaners have gone; a shut shop leaves one light at the back
+  float lot = rnd(seed + 12.0), own = rnd(seed + 13.0), on;
+  vec3 bulb = vec3(1.0);
+  if (use < 0.5) {
+    on = smoothstep(-0.012, 0.012, awake.x - lot) * mix(0.32, 1.15, own * own);
+    bulb = mix(vec3(1.12, 0.92, 0.66), vec3(0.92, 0.98, 1.1), step(0.72, rnd(seed + 14.0)));
+    // the television, in the dark
+    if (rnd(seed + 15.0) > 0.86 && awake.x > lot * 0.5) { float beat = floor(awake.w * 2.6 + seed); on = max(on * 0.25, 0.16 + 0.22 * rnd(beat + seed)); bulb = vec3(0.5, 0.72, 1.25); }
+  } else if (use > 1.5 && use < 2.5) on = smoothstep(-0.012, 0.012, awake.y - lot) * mix(0.55, 1.1, own);
+  else on = max(0.13, smoothstep(-0.02, 0.02, awake.z - lot)) * mix(0.7, 1.05, own);
   float day = 1.0 - night;
   // a stained window is its own colour
   if (use > 3.5) {
     vec2 cell = floor(vAt2 * 4.0);
     seen = 0.15 + 0.75 * vec3(rnd(cell.x + cell.y * 7.0), rnd(cell.x * 3.0 + cell.y), rnd(cell.x + cell.y * 13.0 + 2.0));
     seen *= step(0.06, fract(vAt2.x * 4.0)) * step(0.06, fract(vAt2.y * 4.0));
-    on = 1.0;
+    on = 0.8; bulb = vec3(1.0);
   }
-  totalEmissiveRadiance += seen * (day * (use > 0.5 && use < 1.5 ? 0.42 : 0.13) + night * on * lamp * warm * 1.6 + night * 0.012);
+  // by day a room is far darker than the street in front of it; a shop by the glass is lit to be seen
+  totalEmissiveRadiance += seen * mix(vec3(1.0), bulb, night) * (day * (use > 0.5 && use < 1.5 ? 0.4 : use > 2.5 ? 0.24 : use > 1.5 ? 0.13 : 0.13) + night * on * (use > 0.5 && use < 1.5 ? 0.62 : use > 1.5 ? 0.42 : 0.5) + night * 0.012);
   diffuseColor.rgb *= 1.0 - covered * 0.6;
 }`);
   };
-  material.customProgramCacheKey = () => 'bld-glass';
+  material.customProgramCacheKey = () => 'bld-glass-3';
   return material;
 }
 
@@ -160,7 +136,7 @@ if (${packed ? 'mod(home.w, 2.0) > 0.5 && ' : ''}texelFetch(mask, ivec2(home.xy)
   };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.paintMap = { value: paint };
-    shader.uniforms.night = night;
+    shader.uniforms.night = night; shader.uniforms.awake = AWAKE;
     collapse(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -178,6 +154,7 @@ vColor.rgb *= vColor.rgb;` : '#include <begin_vertex>\nvLayer = layer; vWall = u
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform mediump sampler2DArray paintMap;
+uniform vec4 awake;
 uniform float night;
 varying float vLayer;
 varying vec2 vWall;
@@ -192,6 +169,8 @@ float pane = 0.0, litRoom = 0.0, shopGlow = 0.0;
 // storey, storeys above it, roofline
 if (vRise.w > 0.0) {
   float u = vWall.x, y = vWall.y;
+  // tall ones are mostly offices
+  float lights = vRise.z > 9.5 ? mix(awake.x, awake.y, 0.65) : awake.x;
   float soft = clamp(1.0 - fwidth(u) * 1.6, 0.0, 1.0);
   // the ground floor of a building with no shops has windows too, a little taller
   bool low = y <= vRise.y && vRise.x > 0.0 && vRise.y > 2.6 && vRise.z > 0.5;
@@ -213,7 +192,7 @@ if (vRise.w > 0.0) {
         if (lot < 0.34 && up > 1.0 - (0.25 + more * 0.55)) glassy = mix(vec3(0.46, 0.43, 0.36), vec3(0.62, 0.62, 0.6), more) * (0.9 + 0.1 * step(0.5, fract(fy * 9.0)));
         else if (lot > 0.82 && abs(bx / vStyle.z - 0.5) > 0.22 + more * 0.12) glassy = mix(vec3(0.3, 0.12, 0.1), vec3(0.45, 0.44, 0.4), more);
         diffuseColor.rgb = mix(vec3(0.5, 0.48, 0.44), mix(glassy, diffuseColor.rgb, 1.0 - soft), pane);
-        litRoom = step(0.66, more) * pane;
+        litRoom = step(1.0 - lights, more) * pane * (0.45 + 0.75 * fract(more * 53.0));
         // the wall's own thickness, in shade over the top of the glass
         diffuseColor.rgb *= 1.0 - 0.6 * soft * smoothstep(vStyle.w - 0.32, vStyle.w - 0.1, fy);
       } else if ((fy > -0.12 && fy <= 0.0) || (fy >= vStyle.w && fy < vStyle.w + 0.2)) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.39, 0.33), soft);
@@ -225,7 +204,7 @@ if (vRise.w > 0.0) {
     float span = exp2(ceil(max(0.0, log2(max(fwidth(u) / vStyle.x, fwidth(y) / vStyle.y) * 2.2))));
     vec2 group = floor(vec2((u - 0.25) / vStyle.x, f) / span) + vec2(vStyle.x * 7.0, vRise.w);
     float glint = fract(sin(dot(group, vec2(41.3, 289.1))) * 43758.5453);
-    if (y < vRise.y + vRise.z * vStyle.y) litRoom = mix(step(0.8, glint) * (0.25 + 0.5 * fract(glint * 37.0)) / (0.6 + 0.4 * span), litRoom, soft);
+    if (y < vRise.y + vRise.z * vStyle.y) litRoom = mix(step(1.0 - lights * 0.6, glint) * (0.25 + 0.5 * fract(glint * 37.0)) / (0.6 + 0.4 * span), litRoom, soft);
     else litRoom = 0.0;
   } else if (y < vRise.y && vRise.y > 3.0 && vStyle.x > 0.0 && vRise.x < 0.0) {
     float bx = mod(u, 4.6);
@@ -249,7 +228,7 @@ if (vRise.w > 0.0) {
       float frame = step(abs(bx - 3.2), 0.05) + step(abs(bx - 0.4), 0.05) + step(abs(bx - 4.2), 0.05) + step(abs(y - 2.45), 0.04);
       diffuseColor.rgb = mix(goods, vec3(0.2, 0.19, 0.17), min(frame, 1.0));
       pane = 0.6 * (1.0 - min(frame, 1.0));
-      shopGlow = 1.0;
+      shopGlow = max(0.14, step(lot, awake.z));
     } else if (y <= 0.55) diffuseColor.rgb *= 0.5;
   }
   if (y > vRise.w - 0.55) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.13, 0.1), 0.75);
@@ -259,7 +238,7 @@ if (vRise.w > 0.0) {
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 totalEmissiveRadiance += night * (litRoom * vec3(1.0, 0.62, 0.3) * 0.9 + shopGlow * vec3(0.8, 0.7, 0.5) * 0.45);`);
   };
-  material.customProgramCacheKey = () => (packed ? 'bld-far-packed' : 'bld-far');
+  material.customProgramCacheKey = () => (packed ? 'bld-far-packed-2' : 'bld-far-2');
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depth.onBeforeCompile = collapse;
   depth.customProgramCacheKey = () => (packed ? 'bld-far-depth-packed' : 'bld-far-depth');

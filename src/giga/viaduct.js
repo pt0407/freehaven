@@ -69,6 +69,9 @@ export function raise({ roads, drops, towns, decks, streets, ground, x0, z0, siz
   const below = []; for (const s of streets) below.push([s.a.x, s.a.z, s.b.x, s.b.z, s.width / 2 + s.walk + 0.9]); for (const { road, pts } of roads) if (road.kind) for (let i = 1; i < pts.length; i++) below.push([...pts[i - 1], ...pts[i], road.width / 2 + 1.8]);
   const free = (x, z, r) => !below.some(([ax, az, bx, bz, w]) => { const dx = bx - ax, dz = bz - az; if (Math.abs(x - (ax + bx) / 2) > Math.abs(dx) / 2 + w + r || Math.abs(z - (az + bz) / 2) > Math.abs(dz) / 2 + w + r) return false; const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1); return Math.hypot(x - ax - dx * t, z - az - dz * t) < w + r; });
 
+  // under a great bridge nothing stands but its towers
+  const held = (p, road) => decks.spans.some((q) => q.road === road.name && Math.hypot(p.x - q.x, p.z - q.z) < q.long / 2 + (q.kind === 'cable' || q.kind === 'suspension' ? Math.min(q.long * 0.45, q.w / 2 - q.long / 2 - 14) : 0));
+
   // ---- the shapes ----
   const chunks = []; let C = null;
   const open = () => { C = { pos: [], nor: [], flat: [], pave: [], P: [], N: [], M: [], walls: [], strips: [], discs: [], masts: [] }; };
@@ -145,7 +148,7 @@ export function raise({ roads, drops, towns, decks, streets, ground, x0, z0, siz
           const f = (p, v, y2) => at(p, o + v * 0.25, -SLAB - GIRDER + y2); quad(f(a, -1, 0), f(b, -1, 0), f(b, 1, 0), f(a, 1, 0), STEEL, [0, a.s], [0.5, b.s]); quad(f(a, 1, 0.06), f(b, 1, 0.06), f(b, -1, 0.06), f(a, -1, 0.06), STEEL, [0, a.s], [0.5, b.s]);
         }
         // it stands on columns wherever there is room between the streets
-        for (const t of ramp ? [0.5] : [0.5, 0.35, 0.65, 0.2, 0.8, 0.05]) { if (ramp && (k % 3 || !a.apart)) break; const p = lerp(a, b, t); if (p.h < LOW - 0.2 || busy.has(k)) break; if (bent(p, ramp, s)) { busy.add(k); const j = lerp(a, b, clamp(t, 0.02, 0.98)), u = { ...j }, v = lerp(a, b, clamp(t + 0.25 / 22, 0, 1)); quad(at(u, -u.l, 0.006), at(u, u.r, 0.006), at(v, v.r, 0.006), at(v, -v.l, 0.006), JOINT, [0, 0], [30, 0.2]); break; } }
+        for (const t of ramp ? [0.5] : [0.5, 0.35, 0.65, 0.2, 0.8, 0.05]) { if (ramp && (k % 3 || !a.apart)) break; const p = lerp(a, b, t); if (p.h < LOW - 0.2 || busy.has(k) || (!ramp && held(p, s.road))) break; if (bent(p, ramp, s)) { busy.add(k); const j = lerp(a, b, clamp(t, 0.02, 0.98)), u = { ...j }, v = lerp(a, b, clamp(t + 0.25 / 22, 0, 1)); quad(at(u, -u.l, 0.006), at(u, u.r, 0.006), at(v, v.r, 0.006), at(v, -v.l, 0.006), JOINT, [0, 0], [30, 0.2]); break; } }
         // where the walls end, a face across
         for (const [p, o, sign] of [[a, st[k - 2], 1], [b, st[k + 1], -1]]) { const before = p === a ? k - 1 : k + 1, c = st[before - 1], d = st[before]; if (!o || !c || !d) continue; const was = c.solid && d.solid || (c.solid !== d.solid && Math.min(c.h, d.h) < 1.6); if (!was) continue; const L = at(p, -p.l - WALL, -0.2), R = at(p, p.r + WALL, -0.2), low = (v) => [v[0], ground(v[0], v[2]) - 0.8, v[2]], q = [L, low(L), low(R), R]; if (sign > 0) q.reverse(); quad(...q, PANEL, [0, 0], [30, -p.h]); wall(L, R, L[1] - 1.6); }
       }

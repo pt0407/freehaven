@@ -32,7 +32,7 @@ export class Lantern {
   update(dt, at, night) {
     const { game } = this, { look, player } = game, one = SHARED.one.value;
     const wanted = look.ultra && !look.inside && night > 0.05;
-    const drive = player.car && !player.car.dark && player.car.type !== 'wreck' ? player.car : null;
+    const drive = player.car && !player.car.dark && player.car.beam !== 0 && player.car.type !== 'wreck' ? player.car : null;
     let lamp = null, car = null;
     if (wanted && drive) car = drive;
     else if (wanted) {
@@ -57,11 +57,12 @@ export class Lantern {
       light.position.set(x, y, z);
       light.target.position.set(x + fx * 12, y - 0.55, z + fz * 12);
       light.angle = 0.62;
-      light.distance = 38;
+      const high = c.beam === 2;
+      light.distance = high ? 58 : 38;
       light.shadow.camera.near = 0.35;
-      const g = Math.max(night, 0);
+      const g = Math.max(night, 0) * (high ? 1.5 : 1);
       tint[0] = 4.4 * g; tint[1] = 4.2 * g; tint[2] = 3.75 * g;
-      one.set([x, y, z, 38, fx, 0, fz, 1]);
+      one.set([x, y, z, light.distance, fx, 0, fz, 1]);
     } else {
       const l = this.lamp;
       light.position.set(l.x, l.y, l.z);

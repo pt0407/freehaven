@@ -1,6 +1,7 @@
 // Freehaven on three.js: loading, the loop, and how the parts meet.
 import { once, onceAll, pace } from './pace.js';
 import { openPacks, packed } from './packed.js';
+import { loadRooms } from './glimpse/index.js';
 import { Sharpness } from './sharp.js';
 import { onlySeen } from './tree.js';
 import { Accidents } from './accidents.js';
@@ -19,7 +20,7 @@ import { Fitout } from './forge/fitout.js';
 import { World, NIGHT } from './world.js';
 import { Nav } from './nav.js';
 import { Cast, Crowd, Person } from './people.js';
-import { Garage, Fleet, KINDS } from './cars.js';
+import { Car, Garage, Fleet, KINDS } from './cars.js';
 import { Tricks } from './tricks.js';
 import { Occupants } from './occupants.js';
 import { Boarding } from './boarding.js';
@@ -28,10 +29,17 @@ import { Physics } from './physics.js';
 import { Look } from './look.js';
 import { rehearse } from './rehearse.js';
 import { Ultra } from './ultra.js';
+import { Doing } from './doing.js';
+import { Arrests } from './arrests.js';
+import { Crossfire } from './crossfire.js';
+import { Bullets } from './bullets.js';
 import { Town } from './town.js';
 import { Ops } from './ops.js';
 import { Takedown } from './takedown.js';
 import { Capture } from './capture.js';
+import { Booking } from './booking.js';
+import { Bag } from './bag.js';
+import { PICTURED, Stills } from './stills.js';
 import { Taxi } from './taxi.js';
 import { Traffic } from './traffic.js';
 import { Bodies } from './bodies.js';
@@ -69,12 +77,14 @@ import { Homes } from './homes/index.js';
 import { Woods } from './giga/woods.js';
 import { Places } from './forge/place.js';
 import { Shelf } from './forge/shelf.js';
-import { TIDE } from './giga/surface.js';
+import { TIDE, TROPIC } from './giga/surface.js';
+import { tropic } from './giga/land.js';
 import { Bridges } from './giga/bridges.js';
 import { Viaducts } from './giga/viaducts.js';
 import { Spans } from './spans.js';
 import { Sights } from './sights/index.js';
 import { Frames } from './giga/frames.js';
+import { Branches } from './branch.js';
 import { Gps } from './gps.js';
 import { Trip } from './trip.js';
 import { Density } from './density.js';
@@ -151,13 +161,14 @@ class Game {
   }
 
   async load(progress) {
-    const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', reversedDepthBuffer: true }));
+    const renderer = (this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', reversedDepthBuffer: true }));
     this.ratio = Math.min(devicePixelRatio, settings.values.resolution);
-    renderer.setPixelRatio(this.ratio);
     renderer.setSize(innerWidth, innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // everything is drawn as plain light, and made into colours at the end: light/picture.js
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     document.body.prepend(renderer.domElement);
     // A shader once built is kept. three throws one away with the last thing that
     // wore it, and builds it again for the next, a second's wait each time.
@@ -181,12 +192,13 @@ class Game {
     Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 1, far: 340 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.05;
-    scene.add(sun, sun.target, new THREE.HemisphereLight(0xcfe0ff, 0x6a5f52, 0.55));
+    scene.add(sun, sun.target);
     this.shadows = new Shadows(this);
     this.sharp = new Sharpness(renderer);
 
     const ktx = new KTX2Loader().setTranscoderPath('/freehaven/vendor/three/examples/jsm/libs/basis/').detectSupport(renderer);
     await openPacks(renderer);
+    const glimpses = loadRooms().then((all) => { for (const t of all) { renderer.initTexture(t); t.image.data = null; } }, (e) => console.warn('rooms', e.message));
     const gltf = new GLTFLoader().setKTX2Loader(ktx).register(packed);
     const tex = textures(renderer);
     const json = async (url) => (await fetch(url)).json();
@@ -200,7 +212,7 @@ class Game {
     this.places = places;
     await progress('sky');
     this.sky = new Sky(renderer, scene);
-    await Promise.all([this.sky.load('/freehaven/assets/sky/clouds.webp'), openSurfaces(renderer)]);
+    await Promise.all([this.sky.load(), openSurfaces(renderer)]);
 
     await progress('buildings');
     this.world = new World();
@@ -252,6 +264,7 @@ class Game {
     this.gore = new Gore(this);
     this.takedown = new Takedown(this);
     this.capture = new Capture(this);
+    this.booking = new Booking(this);
     this.taxi = new Taxi(this);
     this.kerbs = this.crowd.kerbs = new Kerbs(this);
     this.signals = this.crowd.signals = new Signals(this);
@@ -278,6 +291,8 @@ class Game {
     // not on first sight
     for (const map of this.cast.maps) this.renderer.initTexture(map);
     for (const model of Object.values(this.arsenal.models)) model.traverse((o) => { for (const m of [o.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) this.renderer.initTexture(v); });
+    this.stills = new Stills(this);
+    this.bag = new Bag(this);
     this.wheel = new Wheel(this);
     this.guns = new Guns(this);
     this.holdup = new Holdup(this);
@@ -288,6 +303,7 @@ class Game {
     this.story = new Story(this, places);
     this.pickups = new Pickups(this, places);
     this.life = new Life(this, places);
+    this.doing = new Doing(this);
     this.town = new Town(this, places, this.save.town);
     // home is Marisol's door, beside the alley (the town keeps its own centre)
     places.home = { x: this.alley.mx - this.alley.nz * 11, y: 0, z: this.alley.mz + this.alley.nx * 11 };
@@ -300,6 +316,8 @@ class Game {
     this.streets = new Streets(streets);
     scene.add(this.streets.signs(this.world));
     this.weather = new Weather(this);
+    // what the tyres have to hold on to
+    Car.weather = () => 1 - Math.max(0.18 * (this.weather.wet || 0), 0.4 * (this.weather.snowed || 0));
     this.roadside = new Roadside(this.world, streets, buildings.street, this.world.docks, NIGHT);
     scene.add(this.roadside.group);
     this.boroughs = new Boroughs(this.world, this.state, this.roadside, NIGHT);
@@ -359,10 +377,16 @@ class Game {
     this.routines = new Routines(this);
     this.kerbside = new Kerbside(this);
     this.accidents = new Accidents(this);
+    this.arrests = new Arrests(this);
+    this.crossfire = new Crossfire(this);
+    this.bullets = new Bullets(this);
     this.famous = new Famous(this);
     // the only Volt Rocket in the city stands a street or two from his door
     this.finds = new Finds(this, [{ kind: 'rocket', x: places.home.x, z: places.home.z, from: 70, to: 190 }]);
     { const dome = this.sights.sites.find((e) => e.site.id === 'stahlberg')?.site; if (dome) this.finds.add({ kind: 'rocket', x: dome.x, z: dome.z, from: 160, to: 420 }); }     // and one by the stadium in Atlanta
+    // home is Atlanta: the streets round his door, and what he needs near it
+    this.branches = new Branches(this);
+    if (this.state?.giga) { await progress('Atlanta'); await this.branches.arrive(); this.callAt = -99; this.bringCar(true); }
     // the street is already full when he first sees it
     this.fleet.traffic = this.density.driving;
     this.fleet.parked = 0;
@@ -388,6 +412,7 @@ class Game {
     // and everyone there is, on the street yet or not
     extra.add(...rooms.map((room) => room.group), ...this.gore.samples(spare), ...Object.values(this.cast.templates).map((t) => t.scene));
     await rehearse(this, extra, (n, of) => progress(`shaders ${Math.min(n, of)}/${of}`));
+    await glimpses;
     for (const map of this.cast.maps) renderer.initTexture(map);
     this.last = performance.now();
     renderer.setAnimationLoop(() => this.frame());
@@ -410,6 +435,8 @@ class Game {
     const extra = new THREE.Group(), seen = new Set();
     extra.add(this.tricks.plumes.sample(this.garage.works.template('rocket').jets));
     if (this.sights) extra.add(this.sights.samples());
+    extra.add(...this.doing.samples());
+    extra.add(...this.bullets.samples());
     // street furniture knocked loose is drawn another way from furniture standing
     for (const prop of this.world.props) {
       for (const { mesh } of prop.parts) {
@@ -477,6 +504,7 @@ class Game {
       if (this.editing && (code === 'KeyC' || code === 'Escape')) { this.closeEditor(); return; }
       if (!this.running || e.repeat || !code) return;
       if (code === 'ShiftLeft' && settings.values.sprintToggle) this.sprinting = !this.sprinting;
+      if (this.bag.open) { if (code === 'Tab') e.preventDefault(); this.bag.key(code); return; }
       this.keys.add(code);
       this.press(code);
     });
@@ -486,7 +514,7 @@ class Game {
       if (code === 'Tab') this.wheel.close();
     });
     addEventListener('mousedown', (e) => {
-      if (!this.running || this.wheel.open || this.hud.big || this.phone.open) return;
+      if (!this.running || this.wheel.open || this.hud.big || this.phone.open || this.bag.open || this.booking.active) return;
       if (!document.pointerLockElement) canvas.requestPointerLock?.()?.catch?.(() => {});
       // a click behind a man's back, knife in reach, is the quick strike
       if (e.button === 0 && !this.bodies.held && (this.ops.job ? this.ops.quick() : this.takedown.street('quick'))) return;
@@ -504,18 +532,20 @@ class Game {
       else if (document.pointerLockElement === canvas) this.player.look(e.movementX, e.movementY);
     });
     addEventListener('wheel', (e) => {
-      if (!this.running || this.hud.big || this.phone.open) return;
+      if (!this.running || this.hud.big || this.phone.open || this.bag.open) return;
       // on to the next one he can actually take up
       const step = e.deltaY > 0 ? 1 : WEAPONS.length - 1;
       let i = this.player.weapon;
       do i = (i + step) % WEAPONS.length; while (i !== this.player.weapon && this.player.locked(i));
       this.player.select(i);
     });
-    document.addEventListener('pointerlockchange', () => { if (this.trip?.on) { if (!document.pointerLockElement) this.trip.hurry = true; return; } if (!document.pointerLockElement && this.running && !this.hud.big && !this.phone.open) this.pause(true); });
+    document.addEventListener('pointerlockchange', () => { if (this.trip?.on) { if (!document.pointerLockElement) this.trip.hurry = true; return; } if (!document.pointerLockElement && this.running && !this.hud.big && !this.phone.open && !this.booking.active && !this.bag.open) this.pause(true); });
   }
 
   // out of the menu and into the street, from the top of the prologue if asked
   begin(prologue = false) {
+    // photographs of what can be carried, one by one while he finds his feet
+    if (!this.pictured) { this.pictured = true; setTimeout(() => { for (const id of [...WEAPONS.slice(1).map((w) => w.id), 'food', 'drink', ...PICTURED]) this.stills.get(id); }, 2500); }
     if (this.orbit != null) { this.player.camYaw = this.orbit; this.orbit = null; }
     this.pause(false);
     if (prologue) this.story.playPrologue(true);
@@ -528,7 +558,6 @@ class Game {
     const most = Math.min(devicePixelRatio, v.resolution);
     if (!v.dynamic || this.ratio > most || this.asked !== most) this.ratio = most;
     this.asked = most;
-    this.renderer.setPixelRatio(this.ratio);
     this.look.resize();
     sun.castShadow = v.shadows !== 'off';
     const size = { off: 512, low: 1024, medium: 2048, high: 4096 }[v.shadows];
@@ -566,6 +595,7 @@ class Game {
 
   press(code) {
     const p = this.player;
+    if (this.booking.active && code !== 'Escape' && code !== 'KeyK') { this.booking.key(code); return; }
     // in the back of a cab there is nothing to press but the talk
     if (p.riding && !['Enter', 'Backspace', 'Escape', 'KeyK', ...(this.taxi.riding ? ['KeyE', 'KeyO', 'KeyM'] : [])].includes(code) && !/^Digit/.test(code)) return;
     // no skipping the night, no sending for a car
@@ -581,9 +611,11 @@ class Game {
     else if (code === 'Enter') this.story.skip();
     else if (code === 'Backspace') { if (!this.taxi.skip() && !this.story.skipRide()) this.story.skipPrologue(); }
     else if (code === 'KeyR') p.reload();
+    else if (code === 'KeyY') { if (!p.car && !this.taxi.hail()) this.hud.toast('No free cab in sight'); }
     else if (code === 'KeyP') this.bringCar();
-    else if (code === 'KeyC') { if (p.car) this.openEditor(); else p.low = !p.low; }
+    else if (code === 'KeyC') { if (p.car) this.openEditor(); else if (p.parkour.act) p.parkour.letGo = p.parkour.act.kind === 'ladder'; else if (!p.parkour.skid()) p.low = !p.low; }
     else if (code === 'KeyX') { if (p.car) this.tricks.press('X'); else this.rolled = true; }
+    else if (code === 'KeyL' && p.car) this.beams(p.car);
     else if (code === 'KeyM') this.hud.toggleMap();
     else if (code === 'KeyK') this.hud.toast(this.sound.toggle() ? 'Sound on' : 'Sound off');
     else if (code === 'KeyT') { this.clock.skip(180); this.hud.toast(`Time passes.  ${this.clock.text()}`); }
@@ -598,7 +630,7 @@ class Game {
     else if (code === 'KeyH') { if (p.car) this.horn(); else p.treat(); }
     else if (code === 'KeyO') { if (this.town.room?.run?.unarmed) this.hud.toast('They took your phone'); else this.phone.toggle(); }
     else if (code === 'KeyG') { if (!this.bodies.key(code)) p.refresh(); }
-    else if (code === 'KeyI') this.hud.toggleBag();
+    else if (code === 'KeyI') this.bag.toggle();
     else if (/^Digit\d$/.test(code)) {
       const n = Number(code.slice(5));
       if (!this.phone.choose(n) && !this.town.choose(n) && !this.pickups.buy(n)) p.select((n + 9) % 10);
@@ -919,24 +951,15 @@ class Game {
     }
   }
 
-  // someone shooting at the player
-  enemyShot(who, distance, damage) {
-    const p = this.player;
-    const moving = p.car ? p.car.speed : Math.hypot(p.vel.x, p.vel.z);
-    const hit = Math.random() < clamp(0.75 - distance * 0.022 - moving * 0.025, 0.07, 0.8) * (1 - 0.55 * (who.health?.arm || 0));
-    const from = who.pos.clone().add(new THREE.Vector3(Math.sin(who.yaw) * 0.6, 1.45, Math.cos(who.yaw) * 0.6));
-    const to = p.at.clone().add(new THREE.Vector3(hit ? 0 : Math.random() * 2 - 1, p.low ? 0.7 : 1.1, hit ? 0 : Math.random() * 2 - 1));
-    if (!this.guns.enemy(who, to)) { this.fx.tracer(from, to); this.fx.flash(from, 4, 0xffc27a); }
-    this.sound.shot('pistol', from.distanceTo(this.camera.position));
-    if (!hit) return;
-    // where it came from, so he knows which way to turn
-    this.hud.from(who.pos);
-    // where on him it lands
-    const r = Math.random();
-    const part = r < 0.08 ? 'head' : r < 0.45 ? 'chest' : r < 0.62 ? 'belly' : r < 0.72 ? 'arm_l' : r < 0.82 ? 'arm_r' : r < 0.91 ? 'leg_l' : 'leg_r';
-    if (!p.car) p.person.flinch(part, to.clone().sub(from).normalize(), 4.5);
-    if (p.car) { this.harm(p.car, damage * 1.4); if (Math.random() < 0.3) p.hurt(damage * 0.6, { part, kind: 'bullet', weapon: 'pistol' }); }
-    else p.hurt(damage, { part, kind: 'bullet', weapon: 'pistol' });
+  // someone shooting at the player, or at whoever they have it in for
+  enemyShot(who, distance, damage, foe = this.player) { return this.crossfire.shot(who, foe, { damage, far: distance }); }
+
+  // headlights: off, dipped, full beam, and back to seeing to themselves
+  beams(car) {
+    const lit = this.look.night > 0.25;
+    car.beam = car.beam == null ? (lit ? 2 : 1) : car.beam === 1 ? 2 : car.beam === 2 ? 0 : null;
+    this.sound.tone(1700, 0.025, 0.05, 900);
+    this.hud.toast(`Headlights ${['off', 'on', 'on full beam'][car.beam] || 'automatic'}`);
   }
 
   harm(car, amount) {
@@ -1062,7 +1085,7 @@ class Game {
   keepDry() {
     const p = this.player;
     const body = p.car || p;
-    if (this.world.deckAt(body.pos.x, body.pos.z) || this.spans?.on(body.pos) || !this.state.water(body.pos.x, body.pos.z)) {
+    if (this.world.deckAt(body.pos.x, body.pos.z) || this.spans?.on(body.pos) || this.state.viaducts?.on(body.pos) || !this.state.water(body.pos.x, body.pos.z)) {
       this.dry = body.pos.clone();
       return;
     }
@@ -1198,7 +1221,7 @@ class Game {
     const at = this.player.pos;
     const cop = this.crowd.peds.filter((o) => o.cop && o.fighting && !o.ragdoll && o.pos.distanceTo(at) < 9)
       .sort((a, b) => a.pos.distanceTo(at) - b.pos.distanceTo(at))[0];
-    this.capture.start(cop, 'You are under arrest', () => { this.story.uncut(); this.arrested(); });
+    this.capture.start(cop, 'You are under arrest', () => this.arrested());
   }
 
   arrested() {
@@ -1206,9 +1229,8 @@ class Game {
     this.story.fail('You were taken in');
     if (this.story.inPrologue) { this.police.clear(); if (this.player.car) this.leave(); return; }
     this.jobs.finish(false, 'You were taken in');
-    this.police.clear();
     if (this.player.car) this.leave();
-    this.ops.arrest(Math.max(1, stars));
+    this.booking.start(Math.max(1, stars));
   }
 
   respawn(wait, fee) {
@@ -1216,7 +1238,7 @@ class Game {
       this.police.clear();
       this.money = Math.max(0, this.money - fee);
       // out in the country he comes round a few streets from where it happened
-      const at = this.frames.home ? this.places.home : { x: this.player.at.x + 160, z: this.player.at.z + 110 };
+      const at = this.frames.home || this.branches.near ? this.branches.home : { x: this.player.at.x + 160, z: this.player.at.z + 110 };
       const n = this.nav.nearest(at.x, at.z, (e) => e.drive);
       const s = this.nav.point(n.edge, 1, n.s, n.edge.width / 2 + 1.8);
       this.ops.abort();
@@ -1241,11 +1263,13 @@ class Game {
       this.guns.update(dt);
       this.holdup.update(dt);
       this.gore.update(dt);
+      this.doing.update(dt);
       this.damage.update(dt);
       this.crowd.update(dt, p.at, this.camera);
       this.fx.update(dt);
     } else this.crowd.update(dt, p.at, this.camera);
     this.capture.update(dt);
+    this.booking.pose(dt);
     // calls and alarms go on ringing while he is behind a door
     this.police.inside(dt);
     // the story goes on inside its own map
@@ -1254,7 +1278,9 @@ class Game {
     town.contain(this.camera);
     this.story.frame(this.camera);
     this.capture.frame(this.camera);
-    this.fx.scale(innerHeight * this.ratio, this.camera.fov);
+    this.booking.frame(this.camera);
+    this.bag.frame(this.camera);
+    this.fx.scale(this.look.dots, this.camera.fov);
     this.look.hour(this.clock.hour);
     this.weather.update(dt, this.camera, !town.room || !!town.room.open);
     this.phone.update(dt);
@@ -1276,7 +1302,7 @@ class Game {
     this.fps += ((1 / Math.max(0.001, real)) - this.fps) * 0.05;
     this.sharp.frame(real * 1000);
     // the wheel slows the world, and a heavy blow stops it for an instant
-    const rate = this.wheel.open ? 0.22 : this.hitstop > 0 ? 0.15 : 1;
+    const rate = this.bag.open ? 0.08 : this.wheel.open ? 0.22 : this.hitstop > 0 ? 0.15 : 1;
     this.hitstop = Math.max(0, (this.hitstop || 0) - real);
     pace.begin(this.look.ultra, real * 1000);
     if (this.running) for (let i = this.trip.rate; i > 0; i--) this.step(this.trip.shot ? 1 / 60 : Math.min(0.05, real) * rate);
@@ -1358,11 +1384,15 @@ class Game {
     this.guns.update(dt);
     this.holdup.update(dt);
     this.gore.update(dt);
+    this.doing.update(dt);
     this.runOver(dt);
     this.crowd.update(dt, p.at, this.camera);
     this.density.update(dt);
     this.kerbside.update(dt);
     this.accidents.update(dt);
+    this.arrests.update(dt);
+    this.crossfire.update(dt);
+    this.bullets.update();
     this.rides.update(dt, this.density.busy);
     this.police.update(dt);
     this.capture.update(dt);
@@ -1426,15 +1456,16 @@ class Game {
       // keep it smooth: give up sharpness before frames, where that is what costs them (sharp.js)
       const most = Math.min(devicePixelRatio, settings.values.resolution);
       const ratio = settings.values.dynamic ? this.sharp.want(this.ratio, most, 0.7, settings.values.fps) : most;
-      if (Math.abs(ratio - this.ratio) > 0.01) { this.ratio = ratio; this.renderer.setPixelRatio(ratio); this.look.resize(); }
+      if (Math.abs(ratio - this.ratio) > 0.01) { this.ratio = ratio; this.look.resize(); }
     }
-    this.sound.drive(p.car?.revs ? p.car.revs * 38 : p.car?.speed || 0, p.car?.revs || p.car?.throttle || 0, !!p.car, p.car?.feel.note);
+    this.sound.drive(p.car?.revs ? p.car.revs * 38 : p.car?.speed || 0, p.car?.revs || p.car?.throttle || 0, !!p.car, p.car?.feel.note, p.car && !p.car.revs ? p.car.chassis.rpm / p.car.chassis.spec.rpm : null);
     this.fx.update(dt);
     p.camera(dt, this.camera);
     this.story.frame(this.camera);
     this.taxi.frame(this.camera);
     this.capture.frame(this.camera);
     this.trip.frame(this.camera);
+    this.bag.frame(this.camera);
     this.world.update(p.at, this.camera);
     this.world.venues?.update();
     // more of a frame goes to building when he is moving fast
@@ -1450,12 +1481,12 @@ class Game {
       this.spans.update(dt, p.at, pace.left(2));
       this.sights.update(dt, p.at, pace.left(2.5));
       this.dressing.update(p.at, pace.left(p.car?.speed > 14 ? 2.5 : 1.6));
-      TIDE.value += dt;
+      TIDE.value += dt; TROPIC.value = tropic(this.player.pos.x + this.state.fx, this.player.pos.z + this.state.fz);
       this.frames.update(dt);
     }
     pace.run();
     this.landmarks.update(p.at, this.hud);
-    this.fx.scale(innerHeight * this.ratio, this.camera.fov);
+    this.fx.scale(this.look.dots, this.camera.fov);
     this.clock.update(dt * (this.story.inPrologue ? 1 : settings.values.timeSpeed));
     if (!this.story.inPrologue && settings.values.weather !== 'auto') this.weather.force = settings.values.weather;
     // the night of the prologue does not end while he takes his time

@@ -1,6 +1,7 @@
 // The phone: O takes it out, the mouse or the number keys work it. Calls and
 // messages, a cab to where he stands, maps of the real places, the news, the
 // bank, food to the door, the weather, the camera and what he has done so far.
+import { TIERS } from './taxi.js';
 import { CAST, STORY } from './story.js';
 import * as THREE from 'three';
 import { SKIES } from './weather.js';
@@ -12,13 +13,14 @@ import { TRICKS, tricksOf } from './tricks.js';
 
 // [page, icon, colour, name under the icon]
 const APPS = [
-  ['Phone', '📞', '#2fbf5b'], ['Messages', '💬', '#2f9bff'], ['Taxi', '🚕', '#f2c31b'], ['Maps', '🗺️', '#3a7d5a'],
+  ['Phone', '📞', '#2fbf5b'], ['Messages', '💬', '#2f9bff'], ['Vrooma', 'V', '#101114'], ['Maps', '🗺️', '#3a7d5a'],
   ['Bank', '🏦', '#3452a5'], ['News', '📰', '#c2453a'], ['Camera', '📷', '#5a5f68'], ['Weather', '⛅', '#3f8fd1'],
   ['Food', '🍔', '#e0782a'], ['Heists', '💼', '#6b4aa8', 'Jobs'], ['Stats', '📊', '#2a8c8c'],
   ['Cars', '🚗', '#b0472e'], ['Cheats', '🎮', '#8a2f6b'],
 ];
 // what a new one costs, by what kind of car it is
-const PRICE = { supercar: 240000, 'electric hypercar': 310000, 'grand tourer': 165000, 'sports car': 118000, 'luxury saloon': 280000, 'luxury SUV': 104000, 'classic muscle': 72000, 'classic cruiser': 88000, 'executive saloon': 82000, 'off-roader': 58000, 'electric saloon': 49000, 'muscle car': 46000, roadster: 31000, estate: 47000, 'family SUV': 52000, pickup: 41000, 'compact SUV': 29000, 'people carrier': 34000, 'full-size saloon': 26000, saloon: 24000, hatchback: 19500, 'city car': 14500, 'delivery van': 33000 };
+const PRICE = { supercar: 240000, 'electric hypercar': 310000, 'grand tourer': 165000, 'sports car': 118000, 'luxury saloon': 280000, 'luxury SUV': 104000, 'classic muscle': 72000, 'classic cruiser': 88000, 'executive saloon': 82000, 'off-roader': 58000, 'electric saloon': 49000, 'muscle car': 46000, roadster: 31000, estate: 47000, 'family SUV': 52000, pickup: 41000, 'compact SUV': 29000, 'people carrier': 34000, 'full-size saloon': 26000, saloon: 24000, hatchback: 19500, 'city car': 14500, 'delivery van': 33000, 'electric SUV': 71000, 'classic saloon': 27000 };
+// what can be sent for: a kind of car, what the app calls it, and what it says about it
 const priceOf = (kind) => MODELS[kind].price || PRICE[MODELS[kind].class] || 25000;
 const titled = (words) => words.charAt(0) + words.slice(1).toLowerCase();
 const carName = (kind) => { const m = MODELS[FLEET[kind]?.model || kind]; return `${titled(BRANDS[m.brand].name)} ${titled(m.name)}`; };
@@ -57,6 +59,7 @@ const STYLE = `
 #phone .row:hover { background: rgba(255,255,255,.2); }
 #phone .row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #phone .row span:last-child { opacity: .65; white-space: nowrap; }
+#phone .row small { display: block; opacity: .6; font-size: 11.5px; }
 #phone .text { opacity: .88; margin: 4px 0 8px; }
 #phone .msg { max-width: 82%; padding: 8px 12px; margin: 5px 0; border-radius: 16px; background: rgba(255,255,255,.14); }
 #phone .msg.mine { margin-left: auto; background: #2f7fe0; }
@@ -115,6 +118,22 @@ export class Phone {
     if (this.open) this.draw();
   }
 
+  // places a car can be asked for, the map first
+  // the places worth being driven to: New York has its own list, anywhere else it is
+  // his own doors and the landmarks of the town he is in
+  sights() {
+    const { frames, state, town, sights, player: { at } } = this.game;
+    if (frames.home) return SPOTS;
+    const plain = (s) => s.toLowerCase().replace(/(^|[\s-])\w/g, (c) => c.toUpperCase()).replace(/\b(Of|The|And|At)\b/g, (w, _, i) => (i ? w.toLowerCase() : w));
+    return [...town.places, ...sights.sites.filter((e) => e.site.name && !e.site.wild).map(({ site }) => ({ x: site.x - state.fx, z: site.z - state.fz, name: plain(site.name), kind: 'sight' }))].filter((s) => Math.hypot(s.x - at.x, s.z - at.z) < 9000);
+  }
+
+  #spots(then) {
+    const g = this.game, { at } = g.player, near = this.sights().map((s) => ({ s, d: Math.hypot(s.x - at.x, s.z - at.z) })).filter((q) => q.d > 120 && q.d < 6000).sort((a, b) => a.d - b.d).slice(0, g.frames.home ? 4 : 7);
+    return [['Pick on the map', '›', () => this.#onMap(then)], ...(this.way ? [[this.way.name, 'your marker', () => then({ ...this.way })]] : []),
+      ...near.map(({ s, d }) => [s.name, d > 950 ? `${(d / 1609).toFixed(1)} mi` : `${Math.round(d)} m`, () => then({ x: s.x, z: s.z, name: s.name })])];
+  }
+
   // ---- messages ----
 
   text(from, words, replies = null, key = null) {
@@ -158,7 +177,7 @@ export class Phone {
       g.hud.toast(`Guiding to ${name}`);
     };
     const others = [
-      { name: 'City Cabs', sub: '24 hours', lines: ['City Cabs. Where to?'], then: ['Book one', () => this.go('Taxi')] },
+      { name: 'Vrooma help', sub: '24 hours', lines: ['Thanks for calling Vrooma. It is quicker in the app.'], then: ['Open the app', () => this.go('Vrooma')] },
       { name: '911', sub: 'Emergency', lines: ['911, what is the address of your emergency?', 'Sir? Sir, this line is for emergencies.'] },
     ];
     if (!STORY) return [
@@ -216,40 +235,35 @@ export class Phone {
           this.draw();
         }]) };
       }
-      case 'Taxi': {
-        const cab = g.taxi.now;
-        if (cab) {
-          const doing = { coming: 'Coming to you', waiting: 'Waiting at the kerb', riding: 'On the way' }[cab.state];
-          return { title: 'Taxi', text: [`${doing}: ${cab.to.name}`, `Fare $${cab.fare}`], choices: [
-            ['Change where to', 'map', () => this.#onMap((spot) => g.taxi.redirect(spot))],
-            cab.state === 'riding' ? ['Stop here and get out', '', () => { this.toggle(); g.taxi.use(); }]
-              : ['Cancel the cab', '', () => g.taxi.dismiss()],
+      case 'Vrooma': {
+        const n = g.taxi.now;
+        if (n) {
+          const doing = { finding: 'Finding you a driver', coming: n.car?.auto ? 'Your car is coming' : `${n.who} is on the way`, parking: 'Pulling in', waiting: 'Waiting at the kerb', riding: 'On the way' }[n.state];
+          return { title: n.meter ? 'City cab' : 'Vrooma', text: [doing, n.car && !n.meter ? `${g.taxi.looks(n.car)}${n.car.auto ? '' : `  ·  ★ ${n.stars}`}` : '', n.to ? `${n.to.name}  ·  $${n.fare}` : ''].filter(Boolean), choices: [
+            ...(n.state === 'finding' ? [] : [['Change where to', 'map', () => this.#onMap((spot) => g.taxi.redirect(spot))]]),
+            n.state === 'riding' ? ['Stop here and get out', '', () => { this.toggle(); g.taxi.use(); }] : ['Cancel the ride', '', () => { g.taxi.dismiss(); this.draw(); }],
           ] };
         }
+        if (g.taxi.rate) {
+          const { who, fare } = g.taxi.rate, tip = (k) => () => { g.taxi.rate = null; const t = Math.round(fare * k); if (t && g.money >= t) g.earn(-t, `Tip for ${who}`); this.draw(); };
+          return { title: 'Vrooma', text: [`How was the ride with ${who}?`], choices: [['No tip', '', tip(0)], ['Tip 10%', `$${Math.round(fare * 0.1)}`, tip(0.1)], ['Tip 20%', `$${Math.round(fare * 0.2)}`, tip(0.2)]] };
+        }
         const why = g.taxi.refusal();
-        const spots = [
-          ...(this.way ? [{ ...this.way }] : []),
-          { ...g.story.spotAt('walkup', 0), name: 'Home, East 7th' },
-          { ...g.places.pawn, name: 'Dee’s, Avenue B' },
-          { ...g.places.garage, name: 'The garage' },
-          { x: YARD.x - 9, z: YARD.z, name: 'Harbor Point Shipyard' },
-          { ...g.places.square, name: 'Tompkins Square' },
-        ];
-        if (why) return { title: 'Taxi', text: [why] };
-        return { title: 'Taxi', text: ['A cab comes to you. Where to?'], choices: [
-          ['📍 Pick on the map', '›', () => this.#onMap((spot) => g.taxi.call(spot))],
-          ...spots.map((s) => [s.name, `$${g.taxi.fare(s)}`, () => { if (g.taxi.call(s)) this.toggle(); }]),
-        ] };
+        if (why) return { title: 'Vrooma', text: [why] };
+        const surge = g.taxi.surge;
+        return { title: 'Vrooma', text: ['Where to?', ...(surge > 1 ? [`Busy just now: prices are ${surge}×`] : [])], choices: this.#spots((spot) => this.go('ride', spot)) };
       }
+      case 'ride': return { title: this.about.name, text: ['Choose a ride'], choices: TIERS.map((t) => [t.name, `$${g.taxi.fare(this.about, t)}`, () => { if (g.taxi.call(this.about, t)) { this.page = 'Vrooma'; this.draw(); } }, t.about]) };
+      case 'where': return { title: 'Where to?', text: ['The driver is waiting'], choices: this.#spots((spot) => { if (g.taxi.redirect(spot) && this.open) this.toggle(); }) };
       case 'Maps': return { title: 'Maps', text: this.way ? [`Heading to ${this.way.name}`] : ['Real places near you'], choices: [
         ['📍 Pick on the map', '›', () => this.#onMap((spot) => { this.way = spot; g.hud.toast(`Guiding to ${spot.name}`); })],
-        ...FAMOUS.map(([name, kinds]) => [`★ ${name}`, '›', () => this.go('famous', { name, kinds })]),
+        ...(g.frames.home ? FAMOUS : [['Landmarks', ['sight']]]).map(([name, kinds]) => [`★ ${name}`, '›', () => this.go('famous', { name, kinds })]),
         ...GROUPS.map(([name, kinds]) => [name, '', () => this.go('near', { name, kinds })]),
         ...(this.way ? [['Stop guiding', '', () => { this.way = null; this.draw(); }]] : []),
       ] };
       case 'famous': {
         const { name, kinds } = this.about;
-        const found = SPOTS.filter((s) => kinds.includes(s.kind)).map((s) => ({ s, d: Math.hypot(s.x - p.at.x, s.z - p.at.z) })).sort((a, b) => a.d - b.d);
+        const found = this.sights().filter((s) => kinds.includes(s.kind)).map((s) => ({ s, d: Math.hypot(s.x - p.at.x, s.z - p.at.z) })).sort((a, b) => a.d - b.d);
         return { title: name, choices: found.map(({ s, d }) => [s.name, `${isOpen(s.hours, g.clock.hour) ? '' : 'shut · '}${d > 950 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d)} m`}`, () => {
           this.way = { x: s.x, z: s.z, name: s.name };
           g.hud.toast(`Guiding to ${s.name}`);
@@ -294,7 +308,7 @@ export class Phone {
         ['Buy a car', '›', () => this.go('brands')],
       ] };
       case 'brands': return { title: 'Buy a car', choices: Object.entries(BRANDS).map(([id, b]) => [titled(b.name), `${b.about}  ›`, () => this.go('models', { brand: id })]) };
-      case 'models': return { title: titled(BRANDS[this.about.brand].name), choices: Object.keys(MODELS).filter((k) => MODELS[k].brand === this.about.brand && k !== 'transit').map((k) => [titled(MODELS[k].name), g.owned.some((o) => o.kind === k) ? 'yours' : `$${priceOf(k).toLocaleString('en-US')}`, () => this.go('model', { brand: this.about.brand, kind: k })]) };
+      case 'models': return { title: titled(BRANDS[this.about.brand].name), choices: Object.keys(MODELS).filter((k) => MODELS[k].brand === this.about.brand && k !== 'transit' && !MODELS[k].cabOnly).map((k) => [titled(MODELS[k].name), g.owned.some((o) => o.kind === k) ? 'yours' : `$${priceOf(k).toLocaleString('en-US')}`, () => this.go('model', { brand: this.about.brand, kind: k })]) };
       case 'model': {
         const { kind } = this.about, m = MODELS[kind], cost = priceOf(kind), mine = g.owned.some((o) => o.kind === kind) || g.ride.kind === kind, tricks = tricksOf({ kind }).map((t) => TRICKS[t].name);
         return { title: titled(m.name), text: [`${titled(m.class)}  ·  ${Math.round(m.drive.top * 2.237)} mph  ·  ${m.drive.wheels.toUpperCase()}${m.electric ? '  ·  electric' : ''}`, tricks.length ? `Features: ${tricks.join(', ')}` : ''].filter(Boolean),
@@ -356,7 +370,7 @@ export class Phone {
 
   #back() {
     if (this.page === 'call') this.hang();
-    else this.go({ near: 'Maps', thread: 'Messages', brands: 'Cars', models: 'brands', model: 'models' }[this.page] || 'home');
+    else this.go({ near: 'Maps', thread: 'Messages', brands: 'Cars', models: 'brands', model: 'models', ride: 'Vrooma', where: 'home' }[this.page] || 'home');
   }
 
   draw() {
@@ -414,9 +428,10 @@ export class Phone {
       for (const words of screen.text || []) make(body, 'div', 'text', words || ' ');
       for (const m of screen.messages || []) make(make(body, 'div', `msg${m.mine ? ' mine' : ''}`, m.words), 'small', '', m.at);
       for (const src of screen.images || []) make(body, 'img').src = src;
-      this.choices.forEach(([words, note], i) => {
+      this.choices.forEach(([words, note, , about], i) => {
         const row = make(body, 'div', 'row');
-        make(row, 'span', '', `${i < 9 ? `${i + 1}  ` : ''}${words}`);
+        const name = make(row, 'span', '', `${i < 9 ? `${i + 1}  ` : ''}${words}`);
+        if (about) make(name, 'small', '', about);
         make(row, 'span', '', note || '›');
         press(row, i);
       });

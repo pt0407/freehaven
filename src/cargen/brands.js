@@ -331,13 +331,65 @@ export const MODELS = {
     colours: [BLACK, WHITE, SILVER, NAVY, GREY],
     drive: { mass: 2.5, power: 8, top: 44, grip: 0.92, wheels: 'awd', brake: 16 },
   },
+
+  // ---- third batch: cabs, and the ones that drive themselves ----
+  lumen: {
+    tricks: ['auto', 'guard'],
+    brand: 'solace', name: 'LUMEN', class: 'electric SUV', weight: 2,
+    L: 4.68, W: 1.93, H: 1.57, wheelbase: 2.99, front: 0.83, wheel: 0.375, tyre: 0.25, ground: 0.16,
+    deck: [[0, 0.62], [0.025, 0.79], [0.08, 0.89], [0.17, 0.97], [0.24, 1.02], [0.5, 1.05], [0.8, 1.11], [0.95, 1.12], [1, 0.95]],
+    glass: { cowl: 0.215, header: 0.405, rear: 0.79, tail: 0.945, width: 0.68, roof: true }, doors: [0.3, 0.52, 0.735],
+    nose: 'solace', stern: 'lightbar', pipes: 'none', flush: true, rim: 'five', electric: true, wiper: true,
+    colours: [WHITE, SILVER, GREY, BLACK, BLUE, RED],
+    drive: { mass: 2.1, power: 12, top: 48, grip: 1.06, wheels: 'awd', brake: 21 },
+  },
+  kingsway: {
+    tricks: ['tune'],
+    brand: 'brannock', name: 'KINGSWAY', class: 'classic saloon', weight: 0.2, classic: true,
+    L: 5.17, W: 1.93, H: 1.6, wheelbase: 3.05, front: 0.86, wheel: 0.35, tyre: 0.19, ground: 0.19,
+    deck: [[0, 0.8], [0.01, 0.92], [0.05, 0.98], [0.2, 1.04], [0.3, 1.06], [0.7, 1.05], [0.79, 1.04], [0.93, 1.0], [0.985, 0.95], [1, 0.82]],
+    glass: { cowl: 0.295, header: 0.375, rear: 0.665, tail: 0.77, width: 0.75 }, doors: [0.335, 0.53, 0.72], plan: 'box', sweep: [0.16, 0.1],
+    nose: 'kingsway', stern: 'kingsway', pipes: 'one', bonnet: 'high', rim: 'cap', chromeBelt: true, whitewall: true,
+    colours: [[0xd8cfae, 0], [0x31505f, 0], [0x7a1f1b, 0], BLACK, [0x51614a, 0]],
+    drive: { mass: 1.75, power: 6.5, top: 40, grip: 0.84, wheels: 'rwd', brake: 13 },
+  },
+  // no wheel and no pedals in these two: only ever met as cabs
+  halo: {
+    brand: 'solace', name: 'HALO', class: 'robotaxi', weight: 0, cabOnly: true, pilotless: true,
+    L: 4.38, W: 1.92, H: 1.3, wheelbase: 2.78, front: 0.82, wheel: 0.355, tyre: 0.22, ground: 0.13,
+    deck: [[0, 0.5], [0.025, 0.62], [0.09, 0.72], [0.2, 0.83], [0.3, 0.88], [0.6, 0.92], [0.85, 0.99], [0.96, 0.99], [1, 0.84]],
+    glass: { cowl: 0.215, header: 0.45, rear: 0.6, tail: 0.93, width: 0.6, end: 0.72, solid: true }, doors: [0.29, 0.6],
+    nose: 'halo', stern: 'halo', pipes: 'none', flush: true, scissor: true, rim: 'plate', electric: true, mirrors: 'none',
+    colours: [[0xa98a55, 1]],
+    drive: { mass: 1.5, power: 10, top: 45, grip: 1.08, wheels: 'fwd', brake: 22 },
+  },
+  pod: {
+    brand: 'solace', name: 'POD', class: 'robotaxi', weight: 0, cabOnly: true, pilotless: true, pod: true,
+    L: 3.64, W: 1.94, H: 1.94, wheelbase: 2.56, front: 0.54, wheel: 0.33, tyre: 0.24, ground: 0.17,
+    deck: [[0, 0.8], [0.02, 0.92], [0.06, 0.96], [0.5, 0.97], [0.94, 0.96], [0.98, 0.92], [1, 0.8]],
+    glass: { cowl: 0.03, header: 0.185, rear: 0.815, tail: 0.97, width: 0.8, end: 0.93 }, doors: [0.285, 0.5, 0.715], plan: 'box', sweep: [0.2, 0.2],
+    nose: 'pod', stern: 'pod', pipes: 'none', flush: true, slides: true, rim: 'aero', electric: true, mirrors: 'none',
+    colours: [[0x3f7f76, 1]],
+    drive: { mass: 2.1, power: 8, top: 33, grip: 1.0, wheels: 'awd', brake: 20 },
+  },
 };
 
 // the working cars: a model with a livery
 export const FLEET = {
   police: { model: 'sentinel', livery: 'police', tricks: ['siren'], colour: [0x0c0d11, 1], drive: { power: 11.5, top: 52, grip: 1.12 } },
-  taxi: { model: 'meridian', livery: 'taxi', colour: [0xf5b800, 0] },
+  // cabs: `cab` is how often each is met in New York, `out` in the other cities; `auto`: nobody is driving it
+  taxi: { model: 'meridian', livery: 'taxi', colour: [0xf5b800, 0], cab: 6, out: 1.5 },
+  cabsuv: { model: 'summit', livery: 'taxi', colour: [0xf5b800, 0], cab: 4, out: 0.7 },
+  cabvan: { model: 'atlas', livery: 'cabvan', colour: [0xf5b800, 0], cab: 2.2, out: 0.7 },
+  cabarc: { model: 'arc', livery: 'cabarc', colour: [0xf5b800, 0], cab: 2, out: 0.5 },
+  boro: { model: 'summit', livery: 'boro', colour: [0x86bf3c, 0], cab: 1.2, out: 0 },
+  checker: { model: 'kingsway', livery: 'checker', colour: [0xf2ae00, 0], cab: 0.25, out: 0.1 },
+  waylo: { model: 'lumen', livery: 'waylo', colour: [0xeceeed, 0], cab: 0.9, out: 2.6, auto: true },
+  zoomi: { model: 'pod', livery: 'zoomi', colour: [0x3f7f76, 1], cab: 0.4, out: 1.1, auto: true },
+  halo_cab: { model: 'halo', livery: 'halo', colour: [0xa98a55, 1], cab: 0.4, out: 1.1, auto: true },
   patrol: { model: 'marshal', livery: 'police', tricks: ['siren'], colour: [0x0c0d11, 1], drive: { power: 10.5, top: 49, grip: 1.04 } },
   ambulance: { model: 'hauler', livery: 'ambulance', tricks: ['siren', 'aid'], colour: [0xf2f2ee, 0], drive: { power: 8, top: 39 } },
   icecream: { model: 'hauler', livery: 'icecream', tricks: ['chime'], colour: [0xf6d5dc, 0] },
 };
+// every kind that carries people for money
+export const HIRE = Object.keys(FLEET).filter((k) => FLEET[k].cab);

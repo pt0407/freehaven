@@ -6,18 +6,26 @@
 // three builds its shaders out of named pieces. The ones changed here are changed
 // once, before anything is compiled, and what they read is one shared set of
 // numbers and three pictures seen from above (field.js draws those).
+//
+// The light of the sky and the air, what a mirror shows of a street, the shade of
+// the clouds and what a wet road shows of the last picture follow open-city-streets,
+// Copyright (c) 2026 Rami Maalouf, MIT licence: see light/LICENSE.txt.
+//
+// Light is plain light: one is about a white wall in the sun, and light/picture.js
+// makes colours of it for the screen. Lengths are metres.
 import * as THREE from 'three';
+import { hazeHeight, mistHeight } from './light/atmosphere.js';
 
-const N = 15;
+const N = 24;
 export const AIR = new Float32Array(N * 4);
 export const set = (row, x, y, z, w) => { const i = row * 4; AIR[i] = x; AIR[i + 1] = y; AIR[i + 2] = z; if (w !== undefined) AIR[i + 3] = w; };
 export const put = (row, k, v) => { AIR[row * 4 + k] = v; };
 // 0  way to the sun or moon        how much the lamps count
-// 1  sky overhead                  how wet it is
-// 2  sky at the skyline            how fast one turns to the other
-// 3  glow round the sun            how tight it is
-// 4  light thrown back off walls   one over how far one can see
-// 5  snow, puddles, rain falling   how deep the haze lies
+// 1  a white thing facing the sky  how wet it is
+// 2  the same facing the ground    how much of the sky the clouds cover
+// 3  what an upright one gets over the mean of the two    how closed the sky is
+// 4  light in the shade of a street, off its walls and ground    how far one can see
+// 5  snow, puddles, rain falling
 // 6  time, ground height, shadow reach, 1 if the height picture is ready
 // 7  lamps: corner of the near picture, one over its size, one over the far one's
 // 8  heights: corner of the picture, one over its size
@@ -26,23 +34,35 @@ export const put = (row, k, v) => { AIR[row * 4 + k] = v; };
 // 11 a room: how high, then how many points its light was measured at (0 outdoors)
 // 12 a room: where its reflections were taken from, one over its usual light
 // 13 what sunlit streets and walls send back, 1 when it is known where they are
-// 14 the look of it: how much colour, contrast, warmth in the lights, cold in the darks
+// 14 what an upright white thing gets more when it faces the sun's side
+// 15 to 18 the skyline, by how far round from the sun: four terms of a curve
+// 19 the glow of haze round the sun, how far off it has half its strength
+// 20 haze and mist to the metre, how far the clouds have come (and the map's own corner)
+// 21 how high the clouds are, the bearing of the sun, how dark it is
+// 22 sun on the clouds    23 light in their shade
 set(6, 0, 0, 50, 0);
-set(4, 0, 0, 0, 1 / 2400);
-put(5, 3, 400);
-put(2, 3, 3.5);
-put(3, 3, 60);
-set(14, 1, 0, 0, 0);
+// until the sky sets them, a plain studio: the pages that show one thing by itself
+set(1, 0.62, 0.64, 0.68, 0);
+set(2, 0.26, 0.25, 0.23, 0);
+set(3, 0.05, 0.05, 0.06, 0);
+set(4, 0.3, 0.3, 0.31, 1e6);
+set(15, 0.3, 0.31, 0.33, 0);
+set(21, 1750, 1, 0, 0);
 
 // chance, looked up rather than worked out: one number for every square of a
 // 256 by 256 board, which then comes round again. A sum of sines costs several
-// times what reading this does, and the ground asks for some thirty a pixel.
-const board = new Uint8Array(65536);
-for (let i = 0, h = 9176; i < board.length; i++) { h = (Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0; board[i] = (h ^ (h >>> 13)) & 255; }
-const grain = new THREE.DataTexture(board, 256, 256, THREE.RedFormat);
+// times what reading this does, and the ground asks for some thirty a pixel. Beside
+// it lie the bodies of the clouds (light/clouds.js), for their shade on the ground.
+const board = new Uint8Array(131072);
+for (let i = 0, h = 9176; i < board.length; i += 2) { h = (Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0; board[i] = (h ^ (h >>> 13)) & 255; }
+const grain = new THREE.DataTexture(board, 256, 256, THREE.RGFormat);
 grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
 grain.magFilter = grain.minFilter = THREE.LinearFilter;
 grain.needsUpdate = true;
+export function cloudShapes(bodies) {
+  for (let i = 0; i < bodies.length; i++) board[i * 2 + 1] = bodies[i];
+  grain.needsUpdate = true;
+}
 
 export const SHARED = {
   shGrain: { value: grain },
@@ -54,6 +74,20 @@ export const SHARED = {
   oneMap: { value: null },
   oneWay: { value: new THREE.Matrix4() },
   one: { value: new Float32Array(16) },
+  // the last picture in plain light, small and in many levels, with how far away each
+  // thing in it is (light/picture.js); what brings a place onto it; and where the cars
+  // near by were when it was taken
+  shTurn: { value: 0 },
+  // where the nearest cars stand, eight numbers each, and the nearest people
+  shCars: { value: new Float32Array(64).fill(1e6) }, shFeet: { value: new Float32Array(30).fill(1e6) },
+  // up to three buildings out in the open that he can walk into, and what their lamps give (prisons)
+  shRoof: { value: new Float32Array(24) }, shRoofLit: { value: new THREE.Vector4() },
+  lastPicture: { value: null },
+  lastLens: { value: new THREE.Matrix4().multiplyScalar(0) },
+  ownPlace: { value: new THREE.Vector3() },
+  ownStep: { value: new THREE.Vector3() },
+  carPlaces: { value: [0, 1, 2].map(() => new THREE.Vector3()) },
+  carSteps: { value: [0, 1, 2].map(() => new THREE.Vector3()) },
 };
 
 // every built-in material's numbers are copied from a list: hand each copy ours
@@ -65,11 +99,29 @@ THREE.UniformsUtils.clone = (from) => {
 };
 
 export const SKY_GLSL = `
-uniform vec4 air[${N}];
-vec3 airAt(vec3 d) {
-  float up = max(d.y, 0.0), s = max(dot(d, air[0].xyz), 0.0), s2 = s * s;
-  vec3 c = mix(air[2].rgb, air[1].rgb, 1.0 - exp(-up * air[2].w));
-  return c + air[3].rgb * (s2 * s2 * 0.24 * exp(-up * 4.5) + pow(s, air[3].w) * 0.55);
+uniform highp vec4 air[${N}];
+// haze throws light forwards: a bright patch around the sun in a wide, faint glow
+float glowAround(float facing) {
+  vec2 g = vec2(1.5776, 1.04) - vec2(1.52, 0.4) * facing;
+  return dot(vec2(0.02521, 0.0191), inversesqrt(g * g * g));
+}
+// the sky at the skyline, that way round
+vec4 edgeAt(vec3 ray) {
+  float s = dot(ray.xz, air[21].yz) / max(length(ray.xz), 1e-4);
+  return max(((air[18] * s + air[17]) * s + air[16]) * s + air[15], vec4(0.0));
+}
+vec3 skyline(vec3 ray) { vec4 e = edgeAt(ray); return e.rgb + e.a * glowAround(dot(ray, air[0].xyz)) * air[19].rgb; }
+// what a white matte thing sends back from the open sky and the ground
+vec3 skyAll(vec3 n) {
+  return max(mix(air[2].rgb, air[1].rgb, 0.5 + 0.5 * n.y) + (1.0 - n.y * n.y) * air[3].rgb + dot(n.xz, air[21].yz) * air[14].rgb, vec3(0.0));
+}
+// the share of light that passes the air between two heights: haze thins out slowly,
+// and mist lies on the ground, so a street closes softly and a tower stands clear of it
+vec3 passes(highp float far, highp float from, highp float to) {
+  const highp vec2 thin = 1.0 / vec2(${hazeHeight}.0, ${mistHeight}.0);
+  highp vec2 low = exp(-max(from, 0.0) * thin), high = exp(-max(to, 0.0) * thin), span = (max(to, 0.0) - max(from, 0.0)) * thin;
+  highp vec2 mean = mix((low - high) / span, 0.5 * (low + high), lessThan(abs(span), vec2(0.02)));
+  return exp(-far * (vec3(5.8e-6, 13.6e-6, 33.1e-6) + dot(air[20].xy, mean)));
 }`;
 
 // a number for a square, and the same smoothed from one square to the next
@@ -97,7 +149,7 @@ ${SKY_GLSL}
 uniform sampler2D shadeMap;
 uniform sampler2D glowMap;
 uniform sampler2D glowWay;
-#ifndef TONE_MAPPING
+#ifdef FOG_EXP2
 uniform sampler2DShadow oneMap;
 uniform mat4 oneWay;
 uniform vec4 one[4];
@@ -114,18 +166,89 @@ vec3 roomLight(vec3 at, vec3 n) {
   }
   return got;
 }
-void hazeOver(inout vec3 c) {
+void hazeOver(inout vec4 c) {
   if (air[11].y > 0.5) return;
-  float far = length(vRay);
-  float k = far * air[4].w;
-  if (k < 0.02) return;               // under one part in 350: less than a screen can show
+  highp float far = length(vRay);
+  if (far * (3.31e-5 + air[20].x + air[20].y) < 0.004) return;     // under one part in 250: less than a screen can show
   vec3 way = vRay / far;
-  float mid = max(0.0, cameraPosition.y - air[6].y + vRay.y * 0.5);
-  float haze = 1.0 - exp(-k * sqrt(k) * exp(-mid / air[5].w));
+  highp float eye = cameraPosition.y - air[6].y;
+  vec3 through = passes(far, eye, eye + vRay.y);
+  vec4 edge = edgeAt(way);
+  // a low sun shines over the city, and the air close to the eye lies in the shade
+  vec3 added = (1.0 - through) * (edge.rgb + edge.a * glowAround(dot(way, air[0].xyz)) * far / (far + air[19].w) * air[19].rgb);
+  // one sees only so far: the last part of the world melts into the sky behind it
+  float last = far / air[4].w;
   #ifdef LANDMARK
-    haze = min(haze, mix(1.0, 0.8, smoothstep(1100.0, 2200.0, 1.0 / air[4].w)));
+    last *= 0.55;
   #endif
-  c = mix(c, airAt(vec3(way.x, max(way.y, 0.0), way.z)), haze);
+  if (last > 0.62) {
+    float gone = smoothstep(0.62, 0.97, last);
+    added = mix(added, skyline(way), gone);
+    through *= 1.0 - gone;
+  }
+  vec3 left = c.rgb * through;
+  c.rgb = left + added;
+  // what is in the air is not darkened with the corners behind it
+  #ifdef OPAQUE
+    c.a = 1.0 - (1.0 - c.a) * dot(left, vec3(1.0)) / max(dot(c.rgb, vec3(1.0)), 1e-5);
+  #endif
+}
+// the share of the sun that the clouds let through to a place
+float shClouds(highp vec3 at) {
+  if (air[2].w <= 0.0) return 1.0;
+  highp vec2 p = at.xz + air[0].xz / max(air[0].y, 0.1) * (air[21].x + 200.0 - at.y) + air[20].zw;
+  return 1.0 - 0.82 * smoothstep(0.0, 0.17, textureLod(shGrain, p / 9600.0, 0.0).g + 0.5 * textureLod(shGrain, p.yx * 2.1875e-5 + 0.37, 0.0).g - 1.25 + air[2].w);
+}
+// how much of the light from all round gets to the ground beside a car, or under it, and to somebody's feet
+uniform vec4 shCars[16];
+uniform vec3 shFeet[10];
+uniform highp vec4 shRoof[6];
+uniform vec4 shRoofLit;
+// how far inside a building that stands open to the outdoors: 0 out of doors, 1 well in
+float shIndoors(highp vec3 at) {
+  float most = 0.0;
+  for (int i = 0; i < 6; i += 2) {
+    highp vec4 r = shRoof[i]; vec4 h = shRoof[i + 1];
+    vec2 q = min(at.xz - r.xy, r.zw - at.xz);
+    most = max(most, smoothstep(-0.05, 0.12, min(q.x, q.y)) * step(at.y, h.y) * step(h.x, at.y) * h.z * (0.8 + 0.2 * smoothstep(0.0, 3.0, min(q.x, q.y))));
+  }
+  return most;
+}
+float shUnder(vec3 at) {
+  float left = 1.0;
+  for (int i = 0; i < 16; i += 2) {
+    vec4 c = shCars[i], s = shCars[i + 1];
+    vec2 d = at.xz - c.xy;
+    if (dot(d, d) > 30.0) continue;
+    vec2 q = abs(vec2(d.x * c.w - d.y * c.z, d.x * c.z + d.y * c.w)) - s.xy;
+    left *= 1.0 - 0.86 * (1.0 - smoothstep(-0.5, 0.8, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0))) * (1.0 - smoothstep(0.05, 0.5, abs(at.y - s.z)));
+  }
+  for (int i = 0; i < 10; i++) { vec3 d = at - shFeet[i]; left *= 1.0 - 0.55 * exp(-7.0 * dot(d.xz, d.xz)) * step(abs(d.y), 0.3); }
+  return left;
+}
+// the houses across the street as paint and glass show them: storeys, windows, a different
+// front every few steps. By night some of the windows are lit
+vec3 shFronts(vec3 at, vec3 ray, float rough) {
+  float plain = smoothstep(0.08, 0.42, rough);
+  if (plain > 0.99) return air[4].rgb;
+  float level = max(length(ray.xz), 0.05), round = atan(ray.x, ray.z) * 7.0 + dot(at.xz, vec2(0.11, -0.1)), front = floor(round), high = (at.y - air[6].y + ray.y / level * 20.0) / 3.5;
+  float tone = 0.45 + 1.1 * fract(sin(front * 127.1) * 43758.5453), soft = 0.06 + rough;
+  vec2 cell = vec2(fract(round) * 5.0, high), f = abs(fract(cell) - 0.5);
+  float pane = (1.0 - smoothstep(0.27 - soft, 0.27 + soft, f.x)) * (1.0 - smoothstep(0.3 - soft, 0.3 + soft, f.y)) * step(0.0, high);
+  float lit = step(0.72, fract(sin(dot(floor(cell) + front * 9.0, vec2(12.9898, 78.233))) * 43758.5453)) * air[21].w;
+  return mix(air[4].rgb * tone * (1.0 - 0.6 * pane) + pane * lit * vec3(0.5, 0.36, 0.2), air[4].rgb, plain);
+}
+// how much of what a mirror there shows is walls, and not the sky over them. The
+// picture knows how high the roofs are, not their shape, so look twice.
+float shWalls(vec3 at, vec3 ray, float rough) {
+  if (air[6].w < 0.5) return 0.0;
+  float level = max(length(ray.xz), 0.05), rise = ray.y / level, soft = 5.0 + 22.0 * rough, low = at.y + 2.0 - air[6].y;
+  vec2 way = ray.xz / level, a = (at.xz + way * 16.0 - air[8].xy) * air[8].z, b = (at.xz + way * 52.0 - air[8].xy) * air[8].z;
+  vec2 rim = abs(b - 0.5);
+  if (max(rim.x, rim.y) > 0.49) return 0.0;
+  float near = smoothstep(-soft, soft, texture2D(shadeMap, vec2(a.x * 0.5, a.y)).b - low - rise * 16.0);
+  float far = smoothstep(-soft, soft, texture2D(shadeMap, vec2(b.x * 0.5, b.y)).b - low - rise * 52.0);
+  return max(near, far) * 0.92;
 }
 #endif`;
 // a lamp in wet road or polished paint is a bright spot, not a hole burnt in the picture
@@ -142,39 +265,19 @@ const GLINT = `{
           clearcoatSpecularDirect -= shCoat * (1.0 - 1.0 / (1.0 + max(shCoat.r, max(shCoat.g, shCoat.b)) * 0.35));
         #endif
       }`;
-// in the light, not on the finished picture, so it is the same with Ultra on or off
+// in the light, not on the finished picture. (The pages that show one thing by itself
+// have colours made of it by three; the game never has.)
 chunk.fog_fragment = '';
-// And a picture in its full range, with the very shaders the screen is drawn
-// with: an exposure below nothing asks for the light itself, packed into what the
-// screen can hold (roomlight.js unpacks it). three would build every shader in
-// sight a second time for that, which stops the game for many seconds.
-export const PACK = { most: 64, fine: 64 };
-const packed = (PACK.most * PACK.fine + 1).toFixed(1);
-export const UNPACK_GLSL = `vec3 unpacked(vec3 c) { return (exp2(c * log2(${packed})) - 1.0) / ${PACK.fine.toFixed(1)}; }`;
 chunk.tonemapping_fragment = `#ifdef USE_FOG
- hazeOver( gl_FragColor.rgb );
+ hazeOver( gl_FragColor );
 #endif
-#if defined( TONE_MAPPING )
- if (toneMappingExposure < 0.0) gl_FragColor.rgb = log2(1.0 + ${PACK.fine.toFixed(1)} * clamp(gl_FragColor.rgb, 0.0, ${PACK.most.toFixed(1)})) / log2(${packed});
- else gl_FragColor.rgb = toneMapping( gl_FragColor.rgb );
-#endif
-`;
-chunk.colorspace_fragment = `#if defined( TONE_MAPPING )
- if (toneMappingExposure >= 0.0)
-#endif
- ${chunk.colorspace_fragment.trim()}
-#if defined( TONE_MAPPING ) && ( defined( USE_FOG ) || defined( SKY_DOME ) )
- // the grade: Ultra has its own, over the finished picture (look.js)
- if (toneMappingExposure >= 0.0) {
-  vec3 gc = gl_FragColor.rgb;
-  float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722));
-  gc = mix(vec3(gl), gc, air[14].x);
-  gc = clamp(gc, 0.0, 1.0);
-  gc = mix(gc, gc * gc * (3.0 - 2.0 * gc), air[14].y);
-  gl_FragColor.rgb = gc + vec3(1.0, 0.35, -0.9) * air[14].z * gl + vec3(-0.6, 0.0, 1.0) * air[14].w * (1.0 - gl) * (1.0 - gl);
- }
-#endif
-`;
+${chunk.tonemapping_fragment}`;
+// A thing one cannot see through keeps, in place of that, the share of its light that a
+// dark corner cannot take away: light/picture.js darkens the corners by it.
+chunk.opaque_fragment = `${chunk.opaque_fragment}
+#if defined( USE_FOG ) && defined( OPAQUE ) && defined( STANDARD )
+ gl_FragColor.a = 1.0 - clamp( dot( reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular, vec3( 1.0 ) ) / max( dot( outgoingLight, vec3( 1.0 ) ), 1e-5 ), 0.0, 1.0 );
+#endif`;
 
 // ---- rain and snow on what faces up ----
 
@@ -231,17 +334,18 @@ ${chunk.lights_physical_fragment}`;
 // ---- far shadows, the depth of the street, and the lamps ----
 
 swap('lights_fragment_begin', 'IncidentLight directLight;', `IncidentLight directLight;
-float openSky = 1.0, sunShade = 1.0;
-vec3 shBounce = vec3(0.0);
+float shHid = 0.0, sunShade = 1.0;
+vec3 shBounce = vec3(0.0), shN = vec3(0.0, 1.0, 0.0);
 #ifdef USE_FOG
 vec3 shAt = cameraPosition + vRay;
+shN = normalize(geometryNormal * mat3(viewMatrix));
 if (air[11].y > 0.5) {
   shRoom = true;
   shHere = shAt; shLow = vec3(air[10].x, air[6].y, air[10].y) - 0.02;
   shHigh = shLow + 0.04 + vec3(1.0 / air[10].z, air[11].x, 1.0 / air[10].w); shMid = air[12].xyz;
 }
+else sunShade = shClouds(shAt);
 if (air[6].w > 0.5) {
-  vec3 shN = normalize(geometryNormal * mat3(viewMatrix));
   vec2 fuv = (shAt.xz + shN.xz * 3.4 - air[8].xy) * air[8].z, rim = abs(fuv - 0.5);
   float within = 1.0 - smoothstep(0.42, 0.495, max(rim.x, rim.y));
   if (within > 0.0) {
@@ -249,9 +353,9 @@ if (air[6].w > 0.5) {
     // inside the shadow map's reach only what stands outside it is asked for
     float past = smoothstep(air[6].z * 0.72, air[6].z * 0.95, length(shAt.xz - air[9].xy));
     float over = mix(f.a, f.r, past) + air[6].y;
-    sunShade = mix(1.0, smoothstep(-2.0, 2.6, shAt.y - over), within);
+    sunShade *= mix(1.0, smoothstep(-2.0, 2.6, shAt.y - over), within);
     float climbed = clamp((shAt.y - air[6].y) / max(f.b, 5.0), 0.0, 1.0);
-    openSky = mix(1.0, mix(0.34 + 0.66 * sqrt(f.g), 1.0, climbed * climbed), within);
+    shHid = 0.92 * (1.0 - f.g) * (1.0 - climbed * climbed) * within;
     // light off the sunny side of the street and the ground in front of it, on whatever looks that way
     vec4 off = texture2D(shadeMap, vec2(fuv.x * 0.5 + 0.5, fuv.y));
     shBounce = air[13].rgb * within * (off.z * (0.5 - 0.5 * shN.y) * exp2(-max(shAt.y - air[6].y, 0.0) * 0.04)
@@ -282,7 +386,7 @@ ${c.slice(from + info.length, to)}${call}
   if (from < 0 || to < 0) throw new Error('three has changed: shadows');
   const spots = [0, 1, 2, 3, 4].map((i) => { const r = Math.sqrt((i + 0.5) / 5), a = i * 2.399963229728653; return `vec2( ${(Math.cos(a) * r).toFixed(6)}, ${(Math.sin(a) * r).toFixed(6)} )`; });
   const tap = (i) => `texture( shadowMap, vec3( shadowCoord.xy + turned * ${spots[i]}, shadowCoord.z ) )`;
-  chunk.shadowmap_pars_fragment = `${c.slice(0, from)}float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+  chunk.shadowmap_pars_fragment = `${c.slice(0, from)}float phi = shDither() * PI2;
 				vec2 way = vec2( cos( phi ), sin( phi ) );
 				mat2 turned = mat2( way.x * radius.x, way.y * radius.y, - way.y * radius.x, way.x * radius.y );
 				shadow = ${tap(2)} + ${tap(3)} + ${tap(4)};
@@ -324,7 +428,7 @@ if (air[0].w > 0.004) {
     }
   }
 }
-#ifndef TONE_MAPPING
+#ifdef FOG_EXP2
 // the one that throws shadows (lantern.js): shaped as the rest are, or it would show
 if (one[3].x > 0.5) {
   vec3 to = one[0].xyz - shAt;
@@ -350,7 +454,7 @@ if (one[3].x > 0.5) {
       vec4 at1 = oneWay * vec4(shAt + oneN * (0.03 + 0.004 * sqrt(off2)), 1.0);
       at1.xyz /= at1.w;
       if (at1.w > 0.0 && all(greaterThan(at1.xyz, vec3(0.0))) && all(lessThan(at1.xyz, vec3(1.0)))) {
-        float phi1 = interleavedGradientNoise( gl_FragCoord.xy ) * 6.2831853;
+        float phi1 = shDither() * 6.2831853;
         vec2 t1 = vec2(cos(phi1), sin(phi1)) * (0.0011 + 0.0011 * k1), t2 = vec2(-t1.y, t1.x) * 0.55;
         lamp *= (texture(oneMap, vec3(at1.xy + t1, at1.z)) + texture(oneMap, vec3(at1.xy - t1, at1.z)) + texture(oneMap, vec3(at1.xy + t2, at1.z)) + texture(oneMap, vec3(at1.xy - t2, at1.z))) * 0.25;
       }
@@ -368,19 +472,40 @@ if (one[3].x > 0.5) {
 
 // a room lit by its own probes (indoor.js) is not lit again by the picture round it
 swap('lights_fragment_maps', 'iblIrradiance += getIBLIrradiance( geometryNormal );', `
+#ifndef USE_FOG
 #if NUM_LIGHT_PROBE_GRIDS > 0
   if ( probeGrid < 0 )
 #endif
-iblIrradiance += getIBLIrradiance( geometryNormal );`);
-// what is as dull as brick mirrors only the sky at large, which is already known
+iblIrradiance += getIBLIrradiance( geometryNormal );
+#endif`);
+// A mirror in the street shows the sky, or the walls that stand in the way; what is as
+// dull as brick only all of it at once, which is known without looking.
 swap('lights_fragment_maps', 'vec3 iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `vec3 iblRadiance;
-		if ( material.roughness > 0.9 && ! shRoom ) iblRadiance = iblIrradiance * RECIPROCAL_PI;
-		else iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );`);
+		#ifdef USE_FOG
+		if ( ! shRoom ) {
+			float shRough = material.roughness;
+			vec3 shWay = normalize( mix( reflect( - geometryViewDir, geometryNormal ), geometryNormal, pow4( shRough ) ) ) * mat3( viewMatrix );
+			if ( shRough >= 0.7 ) iblRadiance = mix( skyAll( shWay ), air[4].rgb, shHid );
+			else {
+				iblRadiance = mix( getIBLRadiance( geometryViewDir, geometryNormal, shRough ), skyAll( shWay ), smoothstep( 0.55, 0.7, shRough ) );
+				iblRadiance = mix( iblRadiance, shFronts( shAt, shWay, shRough ), shRough < 0.6 ? shWalls( shAt + shN * vec3( 5.0, 0.0, 5.0 ), shWay, shRough ) : shHid );
+			}
+			iblRadiance *= 1.0 - 0.6 * pow4( shRough );
+		} else
+		#endif
+		iblRadiance = getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );`);
+swap('lights_fragment_maps', 'clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );', `clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );
+		#ifdef USE_FOG
+		if ( ! shRoom ) {
+			vec3 shWay = reflect( - geometryViewDir, geometryClearcoatNormal ) * mat3( viewMatrix );
+			clearcoatRadiance = mix( clearcoatRadiance, shFronts( shAt, shWay, material.clearcoatRoughness ), shWalls( shAt + shN * vec3( 5.0, 0.0, 5.0 ), shWay, material.clearcoatRoughness ) );
+		}
+		#endif`);
 chunk.lights_fragment_maps += `
 #ifdef USE_FOG
   if (air[11].y > 0.5) {
     #if defined( RE_IndirectDiffuse )
-      vec3 roomN = normalize(geometryNormal * mat3(viewMatrix)), there = roomLight(shAt + roomN * 0.16, roomN);
+      vec3 there = roomLight(shAt + shN * 0.16, shN);
       iblIrradiance = there;
       irradiance = vec3(0.0);
       // nothing under a table mirrors the lamps as if it stood in the open
@@ -390,18 +515,27 @@ chunk.lights_fragment_maps += `
         clearcoatRadiance *= seen;
       #endif
     #endif
-  } else {
-  #if defined( RE_IndirectDiffuse )
-    // the eye takes most of the blue out of shade
-    iblIrradiance = mix(vec3(dot(iblIrradiance, vec3(0.2126, 0.7152, 0.0722))), iblIrradiance, 0.5) * openSky;
-    irradiance = irradiance * openSky + air[4].rgb * (1.0 - openSky) + shBounce;
-  #endif
-  #if defined( RE_IndirectSpecular )
-    float shown = mix(0.3, 1.0, openSky);
-    radiance *= shown;
-    clearcoatRadiance *= shown;
-  #endif
   }
+  #if defined( RE_IndirectDiffuse )
+  else {
+    // the walls of a street stand beside it, not over it: the ground still faces a strip of sky
+    iblIrradiance = PI * mix(skyAll(shN), air[4].rgb, shHid * (1.0 - 0.4 * max(shN.y, 0.0)));
+    irradiance = shBounce;
+    // under a roof out here, as in the prisons: what comes in at the doors, and the lamps
+    if (shRoofLit.w > 0.5) {
+      float inside = shIndoors(shAt + shN * 0.08);
+      if (inside > 0.0) {
+        iblIrradiance = mix(iblIrradiance, iblIrradiance * 0.07 + PI * shRoofLit.rgb * (0.74 + 0.26 * shN.y), inside);
+        irradiance *= 1.0 - 0.93 * inside;
+        #if defined( RE_IndirectSpecular )
+          radiance = mix(radiance, radiance * 0.06 + shRoofLit.rgb * 0.8, inside);
+          clearcoatRadiance = mix(clearcoatRadiance, clearcoatRadiance * 0.06 + shRoofLit.rgb * 0.8, inside);
+        #endif
+      }
+    }
+    if (shN.y > 0.4 && dot(vRay, vRay) < 2500.0) { float under = shUnder(shAt); iblIrradiance *= under; irradiance *= under; }
+  }
+  #endif
 #endif`;
 
 // ---- in a room ----
@@ -410,6 +544,9 @@ chunk.lights_fragment_maps += `
 // is bent to where it meets the wall, seen from where the picture was taken
 chunk.common += `
 ${NOISE_GLSL}
+uniform highp float shTurn;
+// evenly spread noise, different in every picture: they add up, and it averages out
+#define shDither() fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * shTurn, vec2(0.06711056, 0.00583715))))
 bool shRoom = false;
 vec3 shHere, shLow, shHigh, shMid;
 vec3 shBoxed(vec3 v) {

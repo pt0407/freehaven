@@ -314,6 +314,34 @@ export class Rides {
     for (const r of [...this.riders]) if (Math.hypot(r.x - at.x, r.z - at.z) < radius * 0.6) this.#spill(r, null);
   }
 
+  // something stood in their way: round it if there is room, or wait behind it
+  #clear(r) {
+    const g = this.game, fx = Math.sin(r.yaw), fz = Math.cos(r.yaw), board = r.kind === 'board', reach = (board ? 2.5 : 4) + r.speed * 1.5, now = r.shift || 0, most = board ? 1.5 : 3.4;
+    let left = 0, right = 0, first = Infinity, pace = 0;
+    const seen = (x, z, wide, long, v) => {
+      const dx = x - r.x, dz = z - r.z, along = dx * fx + dz * fz;
+      if (along < -long - 0.4 || along > reach + long || v > r.cruise) return;
+      const c = dz * fx - dx * fz + now, room = wide + (board ? 0.4 : 0.55);
+      if (c - room >= Math.max(0, now) + 0.02 || c + room <= Math.min(0, now) - 0.02) return;
+      left = Math.min(left, c - room);
+      right = Math.max(right, c + room);
+      const gap = along - long - 1.1;
+      if (gap < first) { first = gap; pace = v; }
+    };
+    for (const o of this.riders) if (o !== r) { const d = Math.abs(o.x - r.x) + Math.abs(o.z - r.z); if (d < 14 && Math.cos(o.yaw - r.yaw) > 0.3) seen(o.x, o.z, 0.3, 0.8, o.speed); }
+    if (!board) for (const o of g.fleet.cars) {
+      if (Math.abs(o.pos.x - r.x) > 16 || Math.abs(o.pos.z - r.z) > 16) continue;
+      const s = Math.abs(Math.sin(o.yaw - r.yaw)), c = Math.abs(Math.cos(o.yaw - r.yaw));
+      seen(o.pos.x, o.pos.z, o.halfW * c + o.halfL * s, o.halfL * c + o.halfW * s, Math.abs(o.speed || 0) * Math.max(0, Math.cos(o.yaw - r.yaw)));
+    }
+    for (const q of g.crowd.peds) if (Math.abs(q.pos.x - r.x) < 11 && Math.abs(q.pos.z - r.z) < 11) seen(q.pos.x, q.pos.z, 0.32, 0.3, 0);
+    // on the pavement either side will do; on the road only out past it, never in among the parked cars
+    const to = board && right < -left ? right : left;
+    r.aside = Math.abs(to) <= most ? to : 0;
+    const off = Math.abs(r.aside - now);
+    r.most = first === Infinity ? null : Math.abs(to) > most ? Math.max(pace, Math.sqrt(Math.max(0, first) * 4)) : off > 0.35 && first < 3 + off * 2 ? Math.max(1.3, Math.sqrt(Math.max(0, first) * 4)) : null;
+  }
+
   #others(dt, at, busy) {
     const g = this.game, look = g.camera.getWorldDirection(this.eye ||= new THREE.Vector3());
     const want = Math.round(RIDERS * busy * settings.values.riders);
@@ -327,6 +355,10 @@ export class Rides {
       let speed = r.cruise;
       const red = g.traffic.limit(r, Math.sin(r.yaw), Math.cos(r.yaw));
       if (red != null) speed = Math.min(speed, red);
+      if ((r.think = (r.think || 0) - dt) <= 0) { r.think = d < 60 ? 0.12 : 0.5; this.#clear(r); }
+      if (r.most != null) speed = Math.min(speed, r.most);
+      const way = (r.aside || 0) - (r.shift || 0);
+      r.shift = (r.shift || 0) + Math.max(-1, Math.min(1, way * 2)) * Math.min(1.7, 0.3 + r.speed * 0.4) * dt;
       r.speed += Math.max(-6 * dt, Math.min(2.5 * dt, speed - r.speed));
       r.pace = r.speed;
       r.s += r.speed * dt;
@@ -335,7 +367,7 @@ export class Rides {
         Object.assign(r, { edge: next.edge, dir: next.dir, s: 0 });
         r.offset = r.kind === 'board' ? next.edge.width / 2 + 1.6 : next.edge.width / 2 - 3.1;
       }
-      const q = g.nav.point(r.edge, r.dir, r.s, r.kind === 'board' ? g.kerbs.lateral(r.edge, r.dir, r.s, 1, -0.6) : r.offset);
+      const q = g.nav.point(r.edge, r.dir, r.s, (r.kind === 'board' ? g.kerbs.lateral(r.edge, r.dir, r.s, 1, -0.6) : r.offset) + (r.shift || 0));
       const k = Math.min(1, dt * 4);
       r.x += (q.x - r.x) * k;
       r.z += (q.z - r.z) * k;

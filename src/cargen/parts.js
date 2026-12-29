@@ -1,7 +1,10 @@
 // Wheels, the makers' badges and plates, and the soft shadow under a car.
 import * as THREE from 'three';
+import { letter, lit } from './cabs.js';
 import { once } from '../pace.js';
 import { LOOK, Soup } from './shape.js';
+
+const GILT = [new THREE.Color(0xa08350), [0.3, 0.75, 0]];
 
 const TAU = Math.PI * 2;
 
@@ -47,7 +50,7 @@ function spoke(soup, angle, r0, r1, w0, w1, x0, x1, finish, twist = 0) {
 }
 
 // how much of the wheel is metal: low tyres on fast cars, tall ones on trucks
-const RIM_SHARE = { star: 0.73, twin: 0.75, multi: 0.72, muscle: 0.68, aero: 0.73, steel: 0.63, ten: 0.74, mesh: 0.75, five: 0.72, blade: 0.77, truck: 0.62, cap: 0.6, disc: 0.79 };
+const RIM_SHARE = { star: 0.73, twin: 0.75, multi: 0.72, muscle: 0.68, aero: 0.73, steel: 0.63, ten: 0.74, mesh: 0.75, five: 0.72, blade: 0.77, truck: 0.62, cap: 0.6, disc: 0.79, plate: 0.8 };
 export const rimRadius = (r, style) => r * RIM_SHARE[style];
 
 // a wheel with its axle along x and its outer face toward +x
@@ -68,12 +71,19 @@ export function wheel(r, w, style, far = false, lite = false, white = false) {
   if (white) lathe(soup, far ? [[h + 0.004, r * 0.9], [h + 0.004, R]] : [[h * 1.0 + 0.004, r * 0.93], [h * 1.075 + 0.003, wall + (r - R) * 0.08], [h * 1.035 + 0.003, wall - (r - R) * 0.12]], seg, LOOK.white);
   if (far) {
     // a dish, and the spokes flat across it
-    const solid = style === 'steel' || style === 'cap' || style === 'aero' || style === 'disc';
-    lathe(soup, [[h - 0.02, R * 0.96], [h - 0.005, R * 0.45], [h, 0]], seg, style === 'steel' ? LOOK.rimSteel : style === 'disc' ? LOOK.rimDark : solid ? LOOK.rim : LOOK.well);
+    const solid = style === 'steel' || style === 'cap' || style === 'aero' || style === 'disc' || style === 'plate';
+    lathe(soup, [[h - 0.02, R * 0.96], [h - 0.005, R * 0.45], [h, 0]], seg, style === 'steel' ? LOOK.rimSteel : style === 'disc' ? LOOK.rimDark : style === 'plate' ? GILT : solid ? LOOK.rim : LOOK.well);
     if (!solid) for (let k = 0; k < 5; k++) {
       const a = k / 5 * TAU, c = Math.cos(a), s = Math.sin(a), at = (d, w) => [h + 0.006, c * d - s * w, s * d + c * w];
       soup.quad(at(0, -R * 0.13), at(R * 0.95, -R * 0.15), at(R * 0.95, R * 0.15), at(0, R * 0.13), [1, 0, 0], style === 'muscle' || style === 'blade' || style === 'truck' ? LOOK.rimDark : LOOK.rim);
     }
+    return soup;
+  }
+  if (style === 'plate') {                                  // one plain dish the colour of the car
+    lathe(soup, [[h - 0.03, R], [-h, R]], seg, LOOK.darkAlloy);
+    lathe(soup, [[h - 0.03, R * 1.0], [h + 0.006, R * 0.97], [h + 0.004, R * 0.7], [h - 0.008, R * 0.4], [h + 0.004, R * 0.2], [h + 0.006, 0]], seg, GILT);
+    lathe(soup, [[h - 0.002, R * 0.445], [h - 0.002, R * 0.425]], seg, LOOK.groove);
+    for (let k = 0; k < 3; k++) spoke(soup, k / 3 * TAU + 0.4, R * 0.5, R * 0.9, R * 0.012, R * 0.02, h + 0.006, h + 0.008, LOOK.groove);
     return soup;
   }
   const rim = style === 'muscle' || style === 'blade' || style === 'truck' || style === 'disc' ? LOOK.rimDark : style === 'steel' ? LOOK.rimSteel : LOOK.rim;
@@ -142,7 +152,7 @@ export function wheel(r, w, style, far = false, lite = false, white = false) {
 const SHEET = [1024, 512];
 export const DECAL = {
   logo: [0, 0, 256, 256], name: [256, 0, 512, 128], maker: [256, 128, 512, 128], plate: [768, 0, 256, 128],
-  police: [0, 256, 512, 160], taxi: [512, 256, 256, 128], checks: [768, 256, 256, 64],
+  police: [0, 256, 512, 160], taxi: [512, 256, 256, 128], checks: [768, 256, 256, 64], ad: [512, 384, 512, 128], number: [0, 416, 256, 96],
 };
 // corners of a part of the sheet: bottom left, bottom right, top right, top left
 export function uvs(name) {
@@ -232,7 +242,7 @@ function logo(ctx, shape) {
 }
 
 let plates = 0;
-export function decals(model, brand, livery = null) {
+export function decals(model, brand, livery = null, cab = null) {
   const canvas = document.createElement('canvas');
   [canvas.width, canvas.height] = SHEET;
   const ctx = canvas.getContext('2d');
@@ -264,8 +274,9 @@ export function decals(model, brand, livery = null) {
   words(`FHV ${n}`, [px, py + 34, pw, ph - 46], '700 52px "Arial Narrow", Arial, sans-serif', '#14213d', '2px');
   const [qx, qy, qw, qh] = DECAL.police;
   const [big, small, ink] = { ambulance: ['AMBULANCE', 'FREEHAVEN EMERGENCY MEDICAL SERVICE', '#b3111a'], icecream: ["SWIRLY'S", 'SOFT ICE CREAM · SHAKES · SUNDAES', '#c2386b'] }[livery] || ['POLICE', 'FREEHAVEN PD', '#10151f'];
-  words(big, [qx, qy, qw, qh * 0.68], livery === 'icecream' ? 'italic 900 96px "Marker Felt", "Comic Sans MS", cursive' : '900 104px "Arial Black", Arial, sans-serif', ink, '6px');
-  words(small, [qx, qy + qh * 0.66, qw, qh * 0.3], '700 34px Arial', ink, livery ? '2px' : '8px');
+  if (cab) letter(ctx, cab, { words, ...DECAL }, n);
+  else words(big, [qx, qy, qw, qh * 0.68], livery === 'icecream' ? 'italic 900 96px "Marker Felt", "Comic Sans MS", cursive' : '900 104px "Arial Black", Arial, sans-serif', ink, '6px');
+  if (!cab) words(small, [qx, qy + qh * 0.66, qw, qh * 0.3], '700 34px Arial', ink, livery ? '2px' : '8px');
   const [tx, ty, tw, th] = DECAL.taxi;
   ctx.fillStyle = '#ffd21f';
   ctx.fillRect(tx, ty, tw, th);
@@ -280,6 +291,7 @@ export function decals(model, brand, livery = null) {
   const texture = once(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
+  texture.userData.lit = lit(canvas, cab, cab?.board ? [DECAL.taxi, DECAL.ad] : [DECAL.taxi]);
   return texture;
 }
 

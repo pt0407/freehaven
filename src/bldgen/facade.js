@@ -1,6 +1,7 @@
 // The building generator: one record in, a whole building out. Real openings
 // with depth, sashes, sills and lintels, cornices, shopfronts, doorways, stoops,
 // fire escapes and everything on the roof.
+import { TRADES, FROM, MANY } from '../glimpse/list.js';
 import { rng, clamp } from '../util.js';
 import { M } from './layers.js';
 import { at } from './soup.js';
@@ -99,7 +100,7 @@ function window_(c, u0, u1, y0, y1, { head = c.s.lintel, sill = c.s.sill, floorH
   c.out.glass.add(f, u0, u1, y0, y1, -depth + 0.012, sill, floorH, c.seed++ * 131 + s.seed, s.stained ? 4 : use);
   const d = -depth + 0.075;
   if (s.sliding) joinery(c, u0, u1, y0, y1, d, s.frame, 2, [], 0.05);
-  else if (s.curtain || s.kind === 'modern') joinery(c, u0, u1, y0, y1, d, s.frame, 1, [y0 + (y1 - y0) * 0.72], 0.05);
+  else if (s.curtain || s.kind === 'modern' || s.kind === 'condo') joinery(c, u0, u1, y0, y1, d, s.frame, 1, [y0 + (y1 - y0) * 0.72], 0.05);
   else if (s.stained) joinery(c, u0, u1, y0, y1, d, s.trim, 1, [y0 + (y1 - y0) * 0.55], 0.08);
   else if (s.panes === 3) joinery(c, u0, u1, y0, y1, d, s.frame, 2, [y0 + (y1 - y0) * 0.36, y0 + (y1 - y0) * 0.68]);
   else joinery(c, u0, u1, y0, y1, d, s.frame, s.panes - 1, [(y0 + y1) / 2]);
@@ -173,6 +174,25 @@ function bars(c, u0, u1, y0, y1) {
   for (const y of [y0 + 0.06, (y0 + y1) / 2, y1 - 0.12]) S.box(f, u0 + 0.02, u1 - 0.02, y, y + 0.035, 0.01, 0.045, c.s.iron, M.PAINT, 'ftb');
 }
 
+// the rooms behind a shop's glass: what it trades in, and as many of them side by
+// side as a wide front needs, never dividing at the door
+function shopRooms(u0, u1, shop, door, seed) {
+  const fits = TRADES[shop?.kind] || (seed % 17 ? TRADES.shop : TRADES.empty), w = u1 - u0, n = Math.max(1, Math.round(w / 6.4)), edge = [u0];
+  for (let i = 1; i < n; i++) { let u = u0 + w * i / n; if (Math.abs(u - door) < 0.56) u = door + (u < door ? -0.56 : 0.56); edge.push(u); }
+  edge.push(u1);
+  return edge.slice(1).map((e, i) => ({ u0: edge[i], u1: e, layer: fits[(seed + i) % fits.length] }));
+}
+// a run of glass from a to b, parted where one room ends and the next begins
+function glazed(c, a, b, y0, y1, d, sill, tall, seed, use, rooms) {
+  for (const m of rooms) { const p = Math.max(a, m.u0), q = Math.min(b, m.u1); if (q - p > 0.02) c.out.glass.add(c.f, p, q, y0, y1, d, sill, tall, seed, use, m); }
+}
+// a storey of glass in rooms of about so many metres
+function storey(count, wide, metres, first, many, seed) {
+  const n = Math.max(1, Math.min(count, Math.round(Math.min(9.8, metres) / wide))), list = [];
+  for (let i = 0; i < count; i += n) { const k = seed + i * 13; list.push({ u0: i * wide, u1: (i + n) * wide, layer: first + (Math.imul(k ^ (k >>> 5), 2654435761) >>> 8) % many }); }
+  return (i) => list[Math.floor(i / n)];
+}
+
 // one shop's share of the ground floor
 function shopfront(c, unit) {
   const S = c.out.solid, f = c.f, s = c.s;
@@ -193,20 +213,20 @@ function shopfront(c, unit) {
       S.slope(f, u, y, u + 0.25 + c.r() * 0.6, y + (c.r() - 0.4) * 0.5, 0.03 + c.r() * 0.07, -0.088, -0.086, hue, M.PAINT);
     }
   } else {
-    const du = clamp(unit.door, a + 0.5, Math.max(a + 0.5, b - 0.5)), seed = s.seed + Math.floor(u0 * 13);
+    const du = clamp(unit.door, a + 0.5, Math.max(a + 0.5, b - 0.5)), seed = Math.abs(s.seed + Math.floor(u0 * 13)), rooms = shopRooms(u0, u1, shop, du, seed);
     const d = -depth + 0.06;
     // the door, set in the glass
-    c.out.glass.add(f, du - 0.4, du + 0.4, 0.32, 2.38, -depth + 0.015, 0.2, 3.4, seed, 1);
+    glazed(c, du - 0.4, du + 0.4, 0.32, 2.38, -depth + 0.015, 0.2, 3.4, seed, 1, rooms);
     joinery(c, du - 0.48, du + 0.48, 0.15, 2.46, d + 0.01, paint, 0, [1.05], 0.09);
     S.box(f, du + 0.24, du + 0.29, 0.95, 1.35, d, d + 0.08, BRASS, M.PAINT);
     for (const [from, to] of [[a, du - 0.5], [du + 0.5, b]]) {
       if (to - from < 0.25) continue;
       S.box(f, from, to, 0.15, 0.7, -depth, d, paint, M.PAINT, 'ftlr');
       S.face(f, from + 0.08, to - 0.08, 0.24, 0.61, d + 0.004, shade(paint, 0.6), M.PAINT);
-      c.out.glass.add(f, from, to, 0.7, 2.46, -depth + 0.015, 0.55, 3.4, seed, 1);
+      glazed(c, from, to, 0.7, 2.46, -depth + 0.015, 0.55, 3.4, seed, 1, rooms);
       joinery(c, from, to, 0.7, 2.46, d, paint, Math.max(0, Math.round((to - from) / 1.35) - 1), [], 0.06);
     }
-    c.out.glass.add(f, a, b, 2.5, 2.98, -depth + 0.015, 2.35, 3.4, seed, 1);
+    glazed(c, a, b, 2.5, 2.98, -depth + 0.015, 2.35, 3.4, seed, 1, rooms);
     joinery(c, a, b, 2.48, 2.98, d, paint, Math.max(0, Math.round((b - a) / 0.7) - 1), [], 0.05);
   }
   // the fascia, the name and the little cornice over it
@@ -266,6 +286,7 @@ function fireEscape(c, u0, u1) {
   }
   // the drop ladder under the lowest
   const low = s.ground + s.sill - 0.22, a = u1 - 0.55;
+  if (c.out.climb) { const p = at(f, a + 0.2, 0, reach + 0.02); c.out.climb.push([p[0], p[2], f.nx, f.nz, low - 1.45, s.h, s.floorH]); }
   for (const u of [a, a + 0.38]) S.box(f, u, u + 0.03, low - 1.5, low, reach - 0.02, reach + 0.01, iron, M.PAINT, 'flr');
   for (let y = low - 1.45; y < low; y += 0.28) S.face(f, a, a + 0.4, y, y + 0.03, reach + 0.012, iron, M.PAINT);
 }
@@ -402,7 +423,17 @@ function frontWall(c, w) {
       const [a, b] = holes[i];
       const head = s.kind === 'prewar' && k !== 1 ? 'flat' : s.lintel;
       window_(c, a, b, sy, hy, { head, sill: sy - floor, use: s.kind === 'glass' ? 2 : 0 });
-      if (!s.stained && c.r() < (s.kind === 'postwar' ? 0.22 : 0.12)) cooler(c, a, b, sy);
+      if (!s.stained && !s.balcony && c.r() < (s.kind === 'postwar' ? 0.22 : 0.12)) cooler(c, a, b, sy);
+    }
+    // the slab carried out past the glass, a rail of tinted glass round it, a wall between neighbours
+    if (s.balcony && holes.length) {
+      const each = s.seed % 3 === 0 ? holes.length : 2, tint = s.seed % 2 ? [0.3, 0.44, 0.46] : [0.5, 0.58, 0.58], out = 1.5;
+      for (let i = 0; i < holes.length; i += each) {
+        const e = Math.min(holes.length - 1, i + each - 1), a = Math.max(0.05, holes[i][0] - 0.18), b = Math.min(L - 0.05, holes[e][1] + 0.18);
+        S.box(f, a, b, floor - 0.2, floor + 0.02, 0, out, shade(s.wall, 1.04), M.PAINT);
+        S.box(f, a, b, floor + 0.08, floor + 1.02, out - 0.05, out - 0.03, tint, M.PAINT); S.box(f, a, b, floor + 1.02, floor + 1.07, out - 0.08, out, METAL, M.PAINT);
+        for (const u of [a, b - 0.05]) S.box(f, u, u + 0.05, floor + 0.02, floor + 1.02, 0, out - 0.05, tint, M.PAINT, 'lr');
+      }
     }
     if (s.bands && (k === 0 || k === s.floors - 1 || s.columns)) S.box(f, 0, L, floor - 0.1, floor + 0.07, 0, s.columns ? 0.18 : 0.07, s.trim, M.STONE);
     if (s.columns) {
@@ -459,14 +490,14 @@ function curtainWall(c, w) {
   const S = c.out.solid, f = c.f, s = c.s, L = f.len, H = s.h;
   const count = Math.max(1, Math.round(L / s.bay)), wide = L / count, dark = shade(s.frame, 0.8);
   const ground = s.floors ? s.ground : H;
-  const door = w.front.door;
+  const door = w.front.door, halls = storey(count, wide, 9, FROM[1], MANY[1], s.seed), floors = Array.from({ length: s.floors }, (_, k) => storey(count, wide, 8, FROM[2], MANY[2], s.seed + k * 31));
   for (let i = 0; i < count; i++) {
     const a = i * wide, b = a + wide;
     for (let k = 0; k < s.floors; k++) {
       const y = s.ground + k * s.floorH;
-      c.out.glass.add(f, a, b, y + 0.2, y + s.floorH - 0.3, 0.005, 0.2, s.floorH, s.seed + k * 31 + Math.floor(i / 3), 2);
+      c.out.glass.add(f, a, b, y + 0.2, y + s.floorH - 0.3, 0.005, 0.2, s.floorH, s.seed + k * 31 + Math.floor(floors[k](i).u0 * 7), 2, floors[k](i));
     }
-    if (door == null || Math.abs((a + b) / 2 - door) > 1.2) c.out.glass.add(f, a, b, 0.35, ground - 0.55, -0.05, 0.3, ground, s.seed + Math.floor(i / 2), 3);
+    if (door == null || Math.abs((a + b) / 2 - door) > 1.2) c.out.glass.add(f, a, b, 0.35, ground - 0.55, -0.05, 0.3, ground, s.seed, 3, halls(i));
   }
   for (let k = 0; k <= s.floors; k++) {
     const y = Math.min(H - 0.3, s.ground + k * s.floorH);
@@ -483,7 +514,7 @@ function curtainWall(c, w) {
   S.box(f, 0, L, ground - 0.55, ground - 0.3, -0.07, 0, dark, M.PAINT, 'b'); S.box(f, 0, L, 0, 0.35, -0.07, 0, dark, M.PAINT, 't');
   if (door != null) {
     for (const a of [door - 1.0, door + 0.02]) {
-      c.out.glass.add(f, a, a + 0.98, 0.15, 2.6, -0.05, 0.1, 3.6, s.seed, 3);
+      c.out.glass.add(f, a, a + 0.98, 0.15, 2.6, -0.05, 0.1, ground, s.seed, 3, halls(Math.min(count - 1, Math.floor(a / wide))));
       joinery(c, a, a + 0.98, 0.15, 2.6, 0, METAL, 0, [], 0.06);
     }
     S.box(f, door - 1.5, door + 1.5, 2.9, 3.05, 0, 1.5, METAL, M.PAINT);

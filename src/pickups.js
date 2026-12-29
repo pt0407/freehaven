@@ -158,7 +158,8 @@ export class Pickups {
     el.append(title);
     near.stock.forEach((thing, i) => {
       const row = document.createElement('div');
-      row.textContent = `${i + 1}   ${thing.name}`;
+      row.innerHTML = `<kbd>${i + 1}</kbd><i></i>`;
+      row.lastChild.textContent = thing.name;
       const price = document.createElement('span');
       price.textContent = `$${thing.cost}`;
       row.append(price);
@@ -221,7 +222,8 @@ export class Pickups {
   #prompt() {
     const g = this.game, p = g.player;
     if (!p.using) this.near = this.#body();
-    const words = p.using ? `${p.using.words}…  ${Math.round(p.using.t / p.using.time * 100)}%` : this.near && !g.story.offered ? 'E   Search' : '';
+    if ((this.looked = (this.looked || 0) + 1) % 20 === 0) this.cab = !p.car && !!g.taxi.passing();
+    const words = p.using ? `${p.using.words}…  ${Math.round(p.using.t / p.using.time * 100)}%` : this.near && !g.story.offered ? 'E   Search' : !p.car && !p.deed && !p.dead ? g.routines?.words() || (this.cab ? 'Y   Wave down the cab' : '') : '';
     if (words) g.hud.prompt(words);
     else if (this.prompted) g.hud.prompt('');
     this.prompted = !!words;
@@ -240,8 +242,7 @@ export class Pickups {
         g.hud.toast('“Keep walking. This is not your building.”');
       }
       if (gang.foes.every((f) => !f.fighting)) {
-        g.earn(150 + gang.foes.length * 30, 'Block held');
-        g.pickups.drop('ammo', gang.x, gang.z, 1);
+        if (gang.hot) { g.earn(150 + gang.foes.length * 30, 'Block held'); g.pickups.drop('ammo', gang.x, gang.z, 1); }
         this.#disband();
       } else if (d > 190 || p.dead || g.story.busy) this.#disband();
       return;
@@ -249,24 +250,26 @@ export class Pickups {
     if (g.story.busy || g.jobs.job || g.police.level) return;
     if ((this.wait -= dt) > 0) return;
     this.wait = 70 + Math.random() * 60;
-    const spot = g.crowd.spot(p.at, 45, 90);
+    const spot = g.crowd.spot(p.at, 30, 62);
     if (!spot) return;
     const foes = [];
     for (let i = 0; i < 3; i++) {
-      const f = g.crowd.add(g.cast.make(pick(['male_adult_03', 'male_adult_05', 'male_adult_11']), 0x2f6b4a), spot.x + (i - 1) * 1.1, spot.z + (i % 2) * 0.9);
+      const f = g.crowd.add(g.cast.make(pick(['male_adult_03', 'male_adult_05', 'male_adult_11']), 'gang'), spot.x + (i - 1) * 1.1, spot.z + (i % 2) * 0.9);
       f.keep = true;
       f.hp = 70;
       f.role = 'gang';
       f.yaw = Math.random() * 7;
-      f.brain = (ped, t) => ped.walkTo(ped.pos.x, ped.pos.z, 0, t, g.world);
+      f.brain = g.crossfire.loiter(i === 0 && Math.random() < 0.7);
       foes.push(f);
     }
     this.gang = { x: spot.x, z: spot.z, foes, hot: false };
+    g.crossfire.begin(spot.x, spot.z, foes);
     g.hud.toast('Trouble on the block: the red mark on your map');
   }
 
   #disband() {
-    for (const f of this.gang.foes) { f.keep = false; f.brain = null; f.hostile = false; f.after = null; }
+    for (const f of this.gang.foes) { f.keep = false; f.brain = null; f.hostile = false; f.after = null; f.prey = null; }
+    this.game.crossfire.end();
     this.gang = null;
   }
 

@@ -66,7 +66,7 @@ export class Capture {
     this.game.player.select(n.armed);
     this.game.player.person.model.position.y = 0;
     if (n.by) { n.by.brain = n.brain; n.by.after = n.after; }
-    if (n.card) this.game.story.uncut();
+    if (n.card && !n.over) this.game.story.uncut();
   }
 
   // he walks round behind
@@ -104,10 +104,22 @@ export class Capture {
     if (!n || n.card) return;
     const g = this.game, p = g.player;
     if (!n.eye) n.eye = camera.position.clone();
-    const a = n.yaw + 1.25, k = ease(n.t, 0, 1.1);
-    at.set(p.pos.x + Math.sin(a) * 2.9, p.pos.y + 1.35, p.pos.z + Math.cos(a) * 2.9);
-    camera.position.lerpVectors(n.eye, at, k);
-    camera.lookAt(p.pos.x, p.pos.y + 0.9, p.pos.z);
+    if (n.t < 2.35) {
+      const a = n.yaw + 1.05 - n.t * 0.09, k = ease(n.t, 0, 1);
+      at.set(p.pos.x + Math.sin(a) * 2.7, p.pos.y + 1.2, p.pos.z + Math.cos(a) * 2.7);
+      camera.position.lerpVectors(n.eye, at, k);
+      camera.lookAt(p.pos.x, p.pos.y + 0.95 - 0.2 * ease(n.t, 0.9, 1.7), p.pos.z);
+    } else if (n.t < 3.7) {
+      // close, over the back of him: the cuffs going on
+      const a = n.yaw + Math.PI - 0.95 + (n.t - 2.35) * 0.05, far = 1.05;
+      camera.position.set(p.pos.x + Math.sin(a) * far, p.pos.y + 0.92, p.pos.z + Math.cos(a) * far);
+      camera.lookAt(p.pos.x - Math.sin(n.yaw) * 0.16, p.pos.y + 0.52, p.pos.z - Math.cos(n.yaw) * 0.16);
+    } else {
+      // and back, from low down in front, both of them against the street
+      const a = n.yaw - 0.4, far = 2.5 + (n.t - 3.7) * 0.25;
+      camera.position.set(p.pos.x + Math.sin(a) * far, p.pos.y + 0.55, p.pos.z + Math.cos(a) * far);
+      camera.lookAt(p.pos.x, p.pos.y + 1.05, p.pos.z);
+    }
   }
 
   // after his own animation has had its say
@@ -135,12 +147,13 @@ export class Capture {
         curl(person, side, OPEN, back);
       }
     }
-    if (!n.card && n.t > 3.5) {
+    if (!n.card && n.t > 5.3) {
       n.card = true;
       g.story.cut('CAUGHT', n.words);
     }
-    if (n.t > 5.4) {
+    if (n.t > 6.4) {
       const { done } = n;
+      n.over = !!done;           // whoever is next takes the card down
       this.cancel();
       done?.();
     }

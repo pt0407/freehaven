@@ -3,6 +3,8 @@
 // by piece as he comes near and thrown away behind him. Where they stand is in
 // data/giga/sights.json (tools/landmarks.mjs); each model is a file of its own here,
 // fetched when it is first wanted.
+import { Launch } from './launch.js';
+import { glassMaterial } from '../bldgen/materials.js';
 import * as THREE from 'three';
 import { pace } from '../pace.js';
 import { outside } from '../giga/sights.js';
@@ -15,17 +17,24 @@ import { hang } from './signs.js';
 const FAR = 11000, NEAR = 720, DOOR = 170, SOLID = 130, SLACK = 1.2;       // metres outside its ground
 const m4 = new THREE.Matrix4();
 
+export function shopGlass(panes) {
+  const p = panes.pack(0, 0), g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(p.position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(p.normal, 4, true)); g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2, true)); g.setAttribute('pane', new THREE.BufferAttribute(p.pane, 4, true)); g.setAttribute('kind', new THREE.BufferAttribute(p.kind, 2)); g.setIndex(new THREE.BufferAttribute(p.index, 1));
+  return g;
+}
+
 export class Sights {
   constructor(game, night) {
     this.game = game; this.night = night;
     this.group = new THREE.Group(); this.group.name = 'sights';
     this.material = sightMaterial(night);
     this.sites = []; this.seen = new Set(); this.job = null; this.wait = 0; this.time = 0;
-    this.moves = { roof: 0 };
+    this.moves = { roof: 0 }; this.launch = new Launch(game, this.moves);
     this.models = new Map();
   }
 
-  async load() { try { this.sites = (await fetch('/freehaven/giga/sights.json').then((r) => r.json())).map((site) => ({ site, far: null, near: null, d: 1e9, solid: false })); } catch { this.sites = []; } }
+  // the landmarks, and the great bridges (tools/giga-decks.mjs)
+  async load() { try { const [sights, spans] = await Promise.all(['sights', 'spans'].map((n) => fetch(`/freehaven/giga/${n}.json`).then((r) => r.json()))); this.sites = [...sights, ...spans].map((site) => ({ site, far: null, near: null, d: 1e9, solid: false })); } catch { this.sites = []; } }
 
   #model(name) { if (!this.models.has(name)) { const m = { make: null }; this.models.set(name, m); import(`./${name}.js`).then((f) => { m.make = f.default; }, () => { m.make = null; }); } return this.models.get(name).make; }
 
@@ -41,6 +50,7 @@ export class Sights {
     kit.pieces.length = 0;
     yield 'signs';
     if (kit.texts.length) { const signs = hang(kit.texts, this.night); if (signs) { signs.userData.own = true; group.add(signs); } }
+    if (kit.panes.kind.length) { this.glass ||= glassMaterial(this.night); const m = new THREE.Mesh(shopGlass(kit.panes), this.glass); m.receiveShadow = true; group.add(m); }
     group.rotation.y = -site.turn; group.visible = false;
     this.group.add(group);
     this.#stand(v);
@@ -96,9 +106,10 @@ export class Sights {
     }
     // a clear day: the roof is slid open
     const shut = (weather?.wet ?? 0) > 0.05, aim = shut ? 0 : 1; if (this.moves.roof !== aim) this.moves.roof = Math.max(0, Math.min(1, this.moves.roof + Math.sign(aim - this.moves.roof) * dt / 40));
+    this.launch.update(dt, this.sites.find((e) => e.site.model === 'spaceport' && e.d < 9000 && e.d !== undefined));
     if ((this.wait -= dt) <= 0) { this.wait = 0.25; this.#look(at, hud, world); }
     if (this.job) { const t = performance.now(); do { if (this.job.work.next().done) { this.job = null; this.wait = 0; break; } } while (performance.now() - t < most); pace.used += performance.now() - t; }
-    for (const e of this.sites) if (e.d < (e.site.model === 'airport' ? 9000 : 2500)) for (const v of [e.near, e.far]) if (v?.group.visible && v.parts.length) this.#pose(v);
+    for (const e of this.sites) if (e.d < (e.site.model === 'airport' || e.site.model === 'spaceport' ? 9000 : 2500)) for (const v of [e.near, e.far]) if (v?.group.visible && v.parts.length) this.#pose(v);
   }
 
   #look(at, hud, world) {
@@ -124,7 +135,7 @@ export class Sights {
   // how many people are about at the landmark he is at, whatever the town round it is like
   busy(clock) {
     let most = 0; const { hour } = clock;
-    for (const { site, d, near } of this.sites) { if (!near || d > 40) continue; const [from, to, day, night] = BUSY[site.kind] || BUSY[site.model] || BUSY.park, at = Math.max(0, Math.min(1, hour - from + 0.5, to + 0.5 - hour)); most = Math.max(most, (night + (day - night) * at) * (1 - Math.max(0, d) / 60)); }
+    for (const { site, d, near } of this.sites) { if (!near || d > 40 || site.over) continue; const [from, to, day, night] = BUSY[site.kind] || BUSY[site.model] || BUSY.park, at = Math.max(0, Math.min(1, hour - from + 0.5, to + 0.5 - hour)); most = Math.max(most, (night + (day - night) * at) * (1 - Math.max(0, d) / 60)); }
     return most;
   }
 
@@ -160,10 +171,10 @@ export class Sights {
   draw(g, centre, reach) {
     const { fx, fz } = this.game.state;
     for (const { site } of this.sites) {
-      const x = site.x - fx, z = site.z - fz; if (Math.abs(x - centre.x) > reach + 2000 || Math.abs(z - centre.z) > reach + 2000) continue;
+      if (site.over || site.sea) continue; const x = site.x - fx, z = site.z - fz; if (Math.abs(x - centre.x) > reach + 2000 || Math.abs(z - centre.z) > reach + 2000) continue;
       const p = plan(site); g.save(); g.translate(x, z); g.rotate(site.turn);
-      const green = ['park', 'campus', 'capitol', 'gallery'].includes(site.model), shape = (ring) => { g.beginPath(); ring.forEach(([u, v], i) => (i ? g.lineTo(u, v) : g.moveTo(u, v))); g.closePath(); };
-      g.fillStyle = green ? '#3c5638' : site.model === 'airport' ? '#3a4a44' : '#4a4a52'; g.fillRect(-site.w / 2, -site.d / 2, site.w, site.d);
+      const green = GREENS.has(site.model), shape = (ring) => { g.beginPath(); ring.forEach(([u, v], i) => (i ? g.lineTo(u, v) : g.moveTo(u, v))); g.closePath(); };
+      g.fillStyle = green ? '#3c5638' : site.model === 'airport' || site.model === 'airstrip' ? '#3a4a44' : '#4a4a52'; g.fillRect(-site.w / 2, -site.d / 2, site.w, site.d);
       for (const a of p.areas) { if (a.kind !== 'water' && a.kind !== 'runway' && a.kind !== 'apron') continue; shape(a.ring); g.fillStyle = a.kind === 'water' ? '#2f6284' : '#6d7078'; g.fill(); }
       g.strokeStyle = 'rgba(230,226,214,.45)'; g.lineJoin = 'round'; if (green) for (const a of p.paths) { g.lineWidth = Math.max(2.5, a.wide); g.beginPath(); a.line.forEach(([u, v], i) => (i ? g.lineTo(u, v) : g.moveTo(u, v))); g.stroke(); }
       const e = this.sites.find((q) => q.site === site), mark = OUTLINE[site.model]?.(site); if (mark) { shape(mark); g.fillStyle = '#8f8a80'; g.fill(); } void e;
@@ -178,12 +189,13 @@ export class Sights {
     for (const { site } of this.sites) {
       const [px, py] = where(site.x - fx, site.z - fz), half = g.measureText(site.name).width / 2; if (px < x0 + 10 || px > x1 - 10 || py < y0 + 10 || py > y1 - 10) continue;
       const tx = Math.max(x0 + half + 6, Math.min(x1 - half - 6, px)); if (put.some(([a, b, h]) => Math.abs(b - py) < size * 1.15 && Math.abs(a - tx) < h + half + 6)) continue;
-      put.push([tx, py, half]); g.strokeText(site.name, tx, py); g.fillStyle = ['park', 'campus'].includes(site.model) ? '#b4e3b8' : '#ffd98a'; g.fillText(site.name, tx, py);
+      put.push([tx, py, half]); g.strokeText(site.name, tx, py); g.fillStyle = NATURE.has(site.model) ? '#b4e3b8' : '#ffd98a'; g.fillText(site.name, tx, py);
     }
   }
 }
 // open from, open till, how full by day, and when shut
-const BUSY = { airport: [5, 23.5, 0.5, 0.14], mall: [10, 21, 0.6, 0.01], stadium: [10, 23, 0.5, 0.05], arena: [10, 23, 0.45, 0.05], ballpark: [10, 22.5, 0.4, 0.04], aquarium: [9, 18, 0.5, 0.03], gallery: [10, 17.5, 0.35, 0.02], hall: [8, 19, 0.5, 0.02], station: [5, 24, 0.5, 0.06], capitol: [8, 18, 0.28, 0.02], campus: [7, 22, 0.5, 0.05], wheel: [10, 23, 0.4, 0.04], theatre: [17.5, 23.5, 0.45, 0.08], tower: [7, 20, 0.35, 0.05], park: [7, 21, 0.45, 0.04], graves: [8, 18, 0.06, 0] };
-const ring = (a, b, n = 30) => Array.from({ length: n }, (_, i) => [Math.cos(i / n * 6.2832) * a, Math.sin(i / n * 6.2832) * b]);
-const OUTLINE = { stadium: () => ring(138, 116), ballpark: () => ring(110, 105).map(([u, v]) => [u - 62, v]), arena: () => ring(80, 72), wheel: () => ring(12, 32), aquarium: (s) => ring(s.w * 0.4, s.d * 0.32) };
+const BUSY = { airport: [5, 23.5, 0.5, 0.14], mall: [10, 21, 0.6, 0.01], stadium: [10, 23, 0.5, 0.05], arena: [10, 23, 0.45, 0.05], ballpark: [10, 22.5, 0.4, 0.04], aquarium: [9, 18, 0.5, 0.03], gallery: [10, 17.5, 0.35, 0.02], hall: [8, 19, 0.5, 0.02], station: [5, 24, 0.5, 0.06], capitol: [8, 18, 0.28, 0.02], campus: [7, 22, 0.5, 0.05], wheel: [10, 23, 0.4, 0.04], theatre: [17.5, 23.5, 0.45, 0.08], tower: [7, 20, 0.35, 0.05], bowl: [10, 22, 0.35, 0.03], diamond: [10, 22.5, 0.2, 0.03], coliseum: [10, 23, 0.4, 0.04], airstrip: [5, 23, 0.15, 0.04], college: [7, 22, 0.45, 0.05], cityhall: [8, 18, 0.16, 0.02], oldtower: [7, 20, 0.3, 0.04], mansion: [10, 17, 0.08, 0.01], museum: [9.5, 17.5, 0.14, 0.02], depot: [6, 22, 0.12, 0.03], meeting: [8, 20, 0.45, 0.02], court: [10, 21, 0.45, 0.01], green: [6, 21.5, 0.4, 0.04], port: [0, 24, 0.12, 0.1], golf: [7, 19, 0.15, 0.01], fort: [6, 21, 0.3, 0.05], funpark: [10, 21, 0.6, 0.02], monument: [7, 21, 0.25, 0.04], park: [7, 21, 0.45, 0.04], graves: [8, 18, 0.06, 0] };
+const box = (a, b) => [[-a / 2, -b / 2], [a / 2, -b / 2], [a / 2, b / 2], [-a / 2, b / 2]], ring = (a, b, n = 30) => Array.from({ length: n }, (_, i) => [Math.cos(i / n * 6.2832) * a, Math.sin(i / n * 6.2832) * b]);
+const NATURE = new Set(['lighthouse', 'park', 'campus', 'college', 'green', 'golf', 'monument']), GREENS = new Set([...NATURE, 'capitol', 'gallery', 'cityhall', 'mansion', 'fort', 'funpark']);
+const OUTLINE = { bowl: (s) => ring(Math.min(s.w / 2 - 14, 118), Math.min(s.d / 2 - 14, 100)), diamond: () => ring(84, 84), coliseum: () => ring(58, 54), court: (s) => box(Math.min(s.w - 60, 250), 90), meeting: () => box(150, 60), museum: () => box(80, 50), cityhall: (s) => box(Math.min(s.w - 20, 46), 28), oldtower: () => box(26, 24), mansion: () => box(26, 20), stadium: () => ring(138, 116), ballpark: () => ring(110, 105).map(([u, v]) => [u - 62, v]), arena: () => ring(80, 72), wheel: () => ring(12, 32), aquarium: (s) => ring(s.w * 0.4, s.d * 0.32) };
 void PAINT; void FLOOD;

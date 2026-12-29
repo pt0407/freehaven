@@ -1,11 +1,25 @@
-// The cab he calls on the phone: a yellow one that drives to where he is,
-// waits at the kerb, and takes him where he said. E gets in and out,
-// Backspace skips to the other end.
+// A car with a driver. Either booked on the phone (Vrooma: a stranger's own car,
+// a price named beforehand), or a yellow cab waved down in the street, with the
+// meter running. Both come in to the kerb, backing into a space if there is one,
+// and neither stops where nobody may. E gets in and out, Backspace skips the ride.
 import * as THREE from 'three';
-import { cruise } from './laststop.js';
 import { hipsOf, seatOf, seatPose } from './occupants.js';
+import { FLEET, MODELS } from './cargen/index.js';
+import { backIn, empty, errand, release } from './park.js';
+import { ROLES } from './people.js';
 
+const CABBIES = ['male_adult_04', 'male_adult_09', 'male_adult_12', 'female_adult_05', 'male_adult_01'];
 const WAIT = 90;               // how long it sits at the kerb before giving up
+const NAMES = ['Amara', 'Dev', 'Luis', 'Priya', 'Marcus', 'Ines', 'Yusuf', 'Grace', 'Tomasz', 'Kayla', 'Omar', 'Bea', 'Andre', 'Mei', 'Curtis', 'Noor'];
+const of = (...classes) => Object.keys(MODELS).filter((k) => classes.includes(MODELS[k].class) && !MODELS[k].cabOnly);
+// what can be booked: whose car it is, and what it costs beside the plain one
+export const TIERS = [
+  { id: 'go', name: 'Vrooma Go', about: 'An everyday car, up to 3 of you', rate: 1, kinds: of('saloon', 'hatchback', 'estate', 'electric saloon', 'city car') },
+  { id: 'xl', name: 'Vrooma XL', about: 'Room for 6, or a sofa', rate: 1.5, kinds: of('people carrier', 'pickup', 'estate') },
+  { id: 'noir', name: 'Vrooma Noir', about: 'Black car, quiet driver', rate: 2.5, kinds: of('luxury saloon', 'executive saloon'), colour: [0x08090b, 1] },
+  { id: 'solo', name: 'Vrooma Solo', about: 'Nobody at the wheel', rate: 1.2, kinds: Object.keys(FLEET).filter((k) => MODELS[FLEET[k].model]?.pilotless || FLEET[k].auto) },
+];
+const some = (list) => list[Math.floor(Math.random() * list.length)];
 const LAST = 300;              // metres of a ride he sits through: the rest goes by in a blink
 
 export class Taxi {
@@ -17,9 +31,58 @@ export class Taxi {
 
   get riding() { return this.now?.state === 'riding'; }
 
-  fare(to) {
+  // busier hours and bad weather cost more
+  get surge() {
+    const { clock, weather } = this.game, h = clock.hour, now = weather?.now || {};
+    return Math.round((1 + ((now.rain || 0) > 0.2 || (now.snow || 0) > 0.2 ? 0.4 : 0) + (h > 22 || h < 4 ? 0.3 : (h > 7.5 && h < 9.5) || (h > 16.5 && h < 19) ? 0.25 : 0)) * 100) / 100;
+  }
+
+  fare(to, tier = TIERS[0]) {
     const at = this.game.player.at;
-    return Math.round(3 + Math.hypot(to.x - at.x, to.z - at.z) * 0.02);
+    return Math.round((4 + Math.hypot(to.x - at.x, to.z - at.z) * 0.019) * tier.rate * this.surge);
+  }
+
+  // ---- where a car may stop ----
+
+  // the nearest place at a kerb: an empty space if there is one, or beside the
+  // parked cars with its lights flashing. Null on an interstate, a ramp, a field
+  #stop(at, reach = 130) {
+    const { nav, density } = this.game;
+    const edges = nav.around(at.x, at.z, reach, true).filter((e) => !e.quick && !e.ramp && !e.fast && !(e.pace > 18) && !e.air);
+    let best = null, near = 1e9;
+    for (const edge of edges) for (const s of density?.curbs.get(edge) || []) {
+      if (!empty(s)) continue;
+      const d = Math.hypot(s.x - at.x, s.z - at.z);
+      // not at the very end of a block, where there is no pulling past it, nor where something else has been left
+      if (d >= near || d > 70 || (s.face > 0 ? edge.len - s.s : s.s) < 15 || (edge.oneway && s.face < 0) || !this.#clear(s)) continue;
+      near = d;
+      best = { edge, slot: s };
+    }
+    if (best) {
+      const { slot, edge } = best, right = slot.side * slot.face, s = slot.face > 0 ? slot.s : edge.len - slot.s;
+      return { edge, dir: slot.face, s, right, slot, lateral: right * (slot.kerb - 1.2), x: slot.x, z: slot.z, yaw: slot.yaw };
+    }
+    for (const edge of edges) {
+      const q = nav.nearest(at.x, at.z, (e) => e === edge);
+      if (!q) continue;
+      const d = Math.hypot(q.x - at.x, q.z - at.z);
+      if (d < near) { near = d; best = { edge, q }; }
+    }
+    if (!best) return null;
+    const { edge, q } = best, side = (at.x - q.x) * -q.fz + (at.z - q.z) * q.fx >= 0 ? 1 : -1, dir = edge.oneway ? 1 : side;
+    return this.#beside(edge, dir, dir > 0 ? q.s : edge.len - q.s, side * dir);
+  }
+
+  // is nothing standing in a space that the kerb does not know of
+  #clear(s, mine = null) { return !this.game.fleet.cars.some((c) => c !== mine && Math.hypot(c.pos.x - s.x, c.pos.z - s.z) < c.halfL + 1.6 && c.speed < 1); }
+
+  // up against the kerb, or against whoever is parked along it
+  #beside(edge, dir, s, right, halfW = 0.95) {
+    const { nav, density } = this.game, room = nav.sides(edge), side = right * dir, kerb = side > 0 ? room.right : room.left;
+    s = Math.max(9, Math.min(edge.len - 13, s));
+    const parked = (density?.curbs.get(edge) || []).some((o) => o.side === side && !empty(o) && Math.abs((dir > 0 ? o.s : edge.len - o.s) - s) < 5.5);
+    const lateral = right * Math.max(1.4, kerb - halfW - (parked ? 2.75 : 0.35)), p = nav.point(edge, dir, s, lateral);
+    return { edge, dir, s, right, slot: null, lateral, x: p.x, z: p.z, yaw: Math.atan2(p.fx, p.fz) };
   }
 
   // why one cannot be had just now, or nothing
@@ -29,49 +92,99 @@ export class Taxi {
     if (g.police.level) return 'No driver will stop with the police after you';
     if (g.story.inPrologue) return 'Teo is driving tonight';
     if (g.player.car || g.town.room || g.ops.job || g.story.busy || g.jobs.job) return 'Not from here, not now';
+    const { at } = g.player, lane = g.nav.nearest(at.x, at.z, (e) => e.drive);
+    if (lane && (lane.edge.quick || lane.edge.ramp) && Math.hypot(lane.x - at.x, lane.z - at.z) < lane.edge.width / 2 + 14) return 'No pickups on the highway. Get to a street first';
+    if (at.y > g.world.heightAt(at.x, at.z) + 2.6) return 'Come down to the street first';
+    if (!this.#stop(at)) return 'No street a car can stop on near here. Walk to a road';
     return '';
   }
 
-  call(to) {
+  call(to, tier = TIERS[0]) {
     const g = this.game, at = g.player.at;
     const why = this.refusal();
     if (why) { g.hud.toast(why); return false; }
-    const fare = this.fare(to);
-    if (g.money < fare) { g.hud.toast(`The fare is $${fare}. You do not have it`); return false; }
-    const lane = g.nav.nearest(at.x, at.z, (e) => e.drive);
-    if (!lane) return false;
+    const fare = this.fare(to, tier);
+    if (g.money < fare) { g.hud.toast(`That ride is $${fare}. You do not have it`); return false; }
+    if (!this.#stop(to, 400)) { g.hud.toast('No car may stop there. Pick a street nearby'); return false; }
     if (g.nav.route(at, to, undefined, { legal: true }).lost) { g.hud.toast('No way there yet. Try again in a moment'); return false; }
-    // the side of the road he is on
-    const side = (at.x - lane.x) * -lane.fz + (at.z - lane.z) * lane.fx >= 0 ? 1 : -1;
-    const kerb = g.nav.point(lane.edge, 1, lane.s, side * (lane.edge.width / 2 - 1.3));
-    const from = this.#start(kerb);
-    if (!from) { g.hud.toast('No cabs about. Try nearer a road'); return false; }
-    const car = g.fleet.add(g.garage.make('taxi', { paint_color: 'yellow' }));
-    car.keep = true;
-    car.taken = true;
-    car.riders = [{ seat: 'driver', name: 'male_adult_04', tint: null, person: null, stays: true }];
-    const route = g.nav.route(from, kerb, undefined, { legal: true });
-    route.push([kerb.x, kerb.z]);
-    const next = route.find((q) => Math.hypot(q[0] - from.x, q[1] - from.z) > 4) || [kerb.x, kerb.z];
-    car.place(from.x, from.z, Math.atan2(next[0] - from.x, next[1] - from.z), g.world);
-    this.now = { car, to, fare, state: 'coming', drive: cruise(g, car, route, { top: 12, side: 0.5 }), t: 0 };
-    g.hud.toast(`Cab booked to ${to.name}: $${fare}. It is on its way`);
+    this.now = { car: null, to, fare, tier, state: 'finding', t: 0, look: 1.8 + Math.random() * 2, who: some(NAMES), stars: (4.6 + Math.random() * 0.4).toFixed(2) };
+    g.hud.toast('Finding you a driver');
+    return true;
+  }
+
+  // somebody has taken it: their car, from round the corner
+  #found(n) {
+    const g = this.game, stop = this.#stop(g.player.at), from = stop && this.#start(stop);
+    if (!from) { this.now = null; g.hud.toast('Nobody is free just now. Try again, or nearer a street'); return; }
+    const car = g.fleet.add(g.garage.make(some(n.tier.kinds), n.tier.colour));
+    car.keep = car.taken = true;
+    car.riders = car.auto ? [] : [{ seat: 'driver', name: some(ROLES.civilian), tint: null, person: null, stays: true }];
+    car.place(from.x, from.z, from.yaw, g.world);
+    if (stop.slot) stop.slot.busy = true; else stop.lateral = this.#beside(stop.edge, stop.dir, stop.s, stop.right, car.halfW).lateral;
+    Object.assign(n, { car, stop, state: 'coming', t: 0, drive: errand(g, car, stop, { top: 12 }) });
+    if (n.drive.lost) { this.cancel(); g.hud.toast('Nobody is free just now. Try again, or nearer a street'); return; }
+    car.pace = 6;
+    const far = Math.round(Math.hypot(stop.x - g.player.at.x, stop.z - g.player.at.z));
+    g.hud.toast(`${car.auto ? 'Your car' : n.who} is on the way: ${this.looks(car)}${far > 25 ? `. Pickup ${far} m from you, marked on the map` : ''}`);
+  }
+
+  // what to look out for
+  looks(car) { const m = MODELS[FLEET[car.kind]?.model || car.kind]; return `${m?.name || 'a car'}`.replace(/\b\w/g, (c) => c.toUpperCase()); }
+
+  // ---- waving one down ----
+
+  // an empty yellow cab coming his way, near enough to see his arm
+  passing() {
+    const g = this.game, p = g.player, at = p.at;
+    if (this.now || p.car || p.dead || p.parkour?.busy || g.town.room || g.ops.job || g.story.busy || g.police.level) return null;
+    let best = null, near = 46;
+    for (const car of g.fleet.cars) {
+      if (car.type !== 'traffic' || !FLEET[car.kind]?.cab || car.auto || car.berth || car.damage > 25 || !car.edge || car.edge.quick || car.edge.ramp) continue;
+      if ((car.riders || []).some((r) => r.seat !== 'driver')) continue;
+      const dx = at.x - car.pos.x, dz = at.z - car.pos.z, d = Math.hypot(dx, dz), ahead = dx * Math.sin(car.yaw) + dz * Math.cos(car.yaw), across = Math.abs(dx * Math.cos(car.yaw) - dz * Math.sin(car.yaw));
+      if (d < near && ahead > -6 && across < 16) { near = d; best = car; }
+    }
+    return best;
+  }
+
+  hail() {
+    const g = this.game, p = g.player, car = this.passing();
+    if (!car) return false;
+    p.hailing = 2;
+    p.yaw = Math.atan2(car.pos.x - p.pos.x, car.pos.z - p.pos.z);
+    // in to the side a little beyond him, or beside whatever is parked there
+    const { edge, dir } = car, q = g.nav.nearest(p.at.x, p.at.z, (e) => e === edge), side = q && (p.at.x - q.x) * -q.fz + (p.at.z - q.z) * q.fx >= 0 ? 1 : -1;
+    const right = edge.oneway ? side * dir : 1, s = Math.max(car.s + 10, (dir > 0 ? q.s : edge.len - q.s) + 3), stop = this.#beside(edge, dir, s, right, car.halfW);
+    if (stop.s < car.s + 6) return false;                      // too late, he has gone by
+    car.keep = car.taken = true;
+    const pace = car.pace;
+    this.now = { car, to: null, fare: 0, meter: true, state: 'coming', t: 0, stop, drive: errand(g, car, stop, { top: 9 }) };
+    car.pace = pace;
+    g.sound.sample(g.sound.step, 0.01);
     return true;
   }
 
   // a lane some way off, where he is not looking if one can be found
   #start(kerb) {
-    const g = this.game, look = g.camera.getWorldDirection(new THREE.Vector3());
-    const edges = g.nav.around(kerb.x, kerb.z, 130, true);
-    let best = null, score = -1e9;
-    for (let i = 0; i < 60 && edges.length; i++) {
-      const edge = edges[Math.floor(Math.random() * edges.length)];
-      const p = g.nav.point(edge, 1, Math.random() * edge.len, 0);
+    const g = this.game, { nav } = g, look = g.camera.getWorldDirection(new THREE.Vector3());
+    const edges = nav.around(kerb.x, kerb.z, 190, true).filter((e) => !e.quick && !e.ramp && e.len > 25);
+    const spots = [];
+    for (let i = 0; i < 70 && edges.length; i++) {
+      const edge = edges[Math.floor(Math.random() * edges.length)], dir = edge.oneway || Math.random() < 0.5 ? 1 : -1;
+      const p = nav.point(edge, dir, 6 + Math.random() * (edge.len - 20), nav.laneAt(edge, nav.lanes(edge) - 1), {});
       const dx = p.x - kerb.x, dz = p.z - kerb.z, d = Math.hypot(dx, dz);
-      if (d < 55 || d > 140) continue;
-      const behind = -(dx * look.x + dz * look.z) / d;
-      const value = behind - Math.abs(d - 85) / 90;
-      if (value > score) { score = value; best = { x: p.x, z: p.z }; }
+      if (d < 60 || d > 200 || !g.fleet.free(p.x, p.z, 7)) continue;
+      const yaw = Math.atan2(p.fx, p.fz), seen = (dx * look.x + dz * look.z) / d;
+      spots.push({ x: p.x, z: p.z, yaw, dir, bad: (d < 130 && seen > 0.2 ? 200 : 0) + Math.abs(d - 100) });
+    }
+    // the shortest way there, of the few that will not be seen to appear
+    let best = null, least = 1e9;
+    for (const s of spots.sort((a, b) => a.bad - b.bad).slice(0, 8)) {
+      const route = nav.route(s, kerb, (e) => e.drive, { legal: true, yaw: s.yaw, turn: 2500, arrive: kerb.dir });
+      if (route.lost) continue;
+      let long = s.bad, x = s.x, z = s.z;
+      for (const [bx, bz] of route) { long += Math.hypot(bx - x, bz - z); x = bx; z = bz; }
+      if (long < least) { least = long; best = s; }
     }
     return best;
   }
@@ -81,41 +194,43 @@ export class Taxi {
     const n = this.now;
     if (!n) return false;
     if (n.state === 'riding') { this.#out(false); return true; }
-    if (n.state !== 'waiting' || this.game.player.car || this.game.player.at.distanceTo(n.car.pos) > n.car.halfL + 2.2) return false;
+    if (!n.car || n.state !== 'waiting' || this.game.player.car || this.game.player.at.distanceTo(n.car.pos) > n.car.halfL + 2.2) return false;
     this.#in();
     return true;
   }
 
   #in() {
     const g = this.game, p = g.player, n = this.now, person = p.person;
-    this.#drive(n);
     n.state = 'riding';
     n.ridden = 0;
-    n.hop = 0;
+    if (n.stop?.slot) n.stop.slot.busy = false;
+    n.car.blink = 0;
+    if (n.to) { this.#drive(n); n.hop = 0; }
+    else { n.car.type = 'script'; n.car.ai = () => { n.car.pace = 0; n.car.vel.set(0, 0); }; n.drive = { done: false, end: n.car.pos }; }
     n.car.openDoor?.();
     p.riding = n.car;
     n.car.rig.body.add(person.root);
     person.halt();
     person.play('idle', 0);
     this.eye.copy(g.camera.position);
-    g.hud.toast(`“${n.to.name}. You got it.”   E gets out, Backspace skips`);
+    if (!n.to) { g.hud.toast('“Where to?”'); if (!g.phone.open) g.phone.toggle(); g.phone.go('where'); return; }
+    g.hud.toast(n.car.auto ? `Doors closing. Next stop: ${n.to.name}.   E gets out, Backspace skips` : `“${n.to.name}. You got it.”   E gets out, Backspace skips`);
   }
 
   #drive(n) {
-    const g = this.game;
-    const lane = g.nav.nearest(n.to.x, n.to.z, (e) => e.drive || e.service);
-    const kerb = lane ? g.nav.point(lane.edge, 1, lane.s, 0) : n.to;
-    const route = g.nav.route(n.car.pos, kerb, undefined, { legal: true, yaw: n.car.yaw });
-    route.push([kerb.x, kerb.z]);
-    n.route = route;
-    n.drive = cruise(g, n.car, route, { top: 12.5, side: 2 });
+    const g = this.game, stop = this.#stop(n.to, 400);
+    // set down beside the parked cars, not among them
+    n.stop = stop ? this.#beside(stop.edge, stop.dir, stop.s, stop.right, n.car.halfW) : null;
+    n.drive = n.stop ? errand(g, n.car, n.stop, { top: 13 }) : { lost: true, done: false, end: n.to, route: [[n.to.x, n.to.z]] };
+    n.route = n.drive.route;
   }
 
   // a different place, named from the back seat or before it gets there
   redirect(to) {
     const g = this.game, n = this.now;
     if (!n) return false;
-    const fare = this.fare(to) + (n.state === 'riding' ? Math.round(n.ridden * 0.02) : 0);
+    if (!this.#stop(to, 400)) { g.hud.toast('No car may stop there. Pick a street nearby'); return false; }
+    const fare = (n.meter ? Math.round(3.5 + Math.hypot(to.x - g.player.at.x, to.z - g.player.at.z) * 0.021) : this.fare(to, n.tier)) + (n.state === 'riding' ? Math.round((n.ridden || 0) * 0.02) : 0), first = !n.to;
     if (g.money < fare) { g.hud.toast(`The fare is $${fare}. You do not have it`); return false; }
     if (g.nav.route(n.car.pos, to, undefined, { legal: true }).lost) { g.hud.toast('No way there yet. Try again in a moment'); return false; }
     n.to = to;
@@ -125,7 +240,7 @@ export class Taxi {
       this.#light(n);
       n.hop = 0;                    // and if that is a long way off, jump again
     }
-    g.hud.toast(`Now going to ${to.name}: $${fare}`);
+    g.hud.toast(first ? `“${to.name}? Sure.” About $${fare} on the meter` : `Now going to ${to.name}: $${fare}`);
     return true;
   }
 
@@ -177,8 +292,9 @@ export class Taxi {
     }
     // on the right of the street, where it drives
     car.place(x - fz * 2, z + fx * 2, Math.atan2(fx, fz), g.world);
-    n.route = [[x, z], ...way.slice(i)];
-    n.drive = cruise(g, car, n.route, { top: 12.5, side: 2 });
+    car.type = 'script';
+    this.#drive(n);
+    car.pace = 7;
     n.ridden += skipped;              // the meter ran all the way
     g.world.buildings.prime(car.pos);
     g.clock.skip(skipped / 400);
@@ -188,13 +304,13 @@ export class Taxi {
   // sent away before he has got in
   dismiss() {
     if (!this.now || this.riding) return;
-    this.#leave();
-    this.game.hud.toast('Cab cancelled');
+    if (this.now.car) this.#leave(); else this.now = null;
+    this.game.hud.toast('Ride cancelled');
   }
 
   skip() {
     const n = this.now;
-    if (n?.state !== 'riding' || n.skip != null) return false;
+    if (n?.state !== 'riding' || n.skip != null || !n.to) return false;
     n.skip = 0.5;
     n.hop = null;
     const fade = document.getElementById('fade');
@@ -208,16 +324,17 @@ export class Taxi {
     this.#light(n);
     g.boarding.unseat();
     p.riding = null;
-    const out = g.occupants.beside(car, 'rear1', 0.8);
+    const back = car.rig.t.seats.rearZ != null, out = g.occupants.beside(car, back ? 'rear1' : 'passenger', 0.8);
     p.pos.set(out.x, g.world.floorAt(out.x, out.z), out.z);
     p.person.root.position.copy(p.pos);
     p.eyeY = null;
-    car.swing('door3', 1, 0.8);
+    car.swing(back ? 'door3' : 'door1', 1, 0.8);
     // the meter is paid for as far as he went
-    const fare = arrived ? n.fare : Math.min(n.fare, 3 + Math.round(n.ridden * 0.02));
-    g.earn(-fare, 'Cab');
-    if (!arrived) g.hud.toast('“Here? Your money.”');
-    else g.hud.toast(`${n.to.name}. $${fare}`);
+    const fare = !n.to ? 0 : arrived ? n.fare : Math.min(n.fare, 3 + Math.round(n.ridden * 0.02));
+    if (fare) g.earn(-fare, n.meter ? 'Cab' : 'Vrooma');
+    if (!n.to) g.hud.toast('“Changed your mind? Fine.”');
+    else if (!arrived) g.hud.toast(car.auto ? `Trip ended early: $${fare}` : '“Here? Your money.”');
+    else { g.hud.toast(`${n.to.name}. $${fare}`); if (!n.meter && !car.auto) this.rate = { who: n.who, fare }; }
     this.#leave();
   }
 
@@ -225,13 +342,10 @@ export class Taxi {
   #leave() {
     const g = this.game, n = this.now;
     this.now = null;
+    if (n.stop?.slot) n.stop.slot.busy = false;
     const { car } = n;
-    const lane = g.nav.nearest(car.pos.x, car.pos.z, (e) => e.drive);
-    if (lane) {
-      const s = (Math.sin(car.yaw) * lane.fx + Math.cos(car.yaw) * lane.fz >= 0 ? 1 : -1);
-      const off = { x: car.pos.x + lane.fx * s * 120, z: car.pos.z + lane.fz * s * 120 };
-      cruise(g, car, g.nav.route(car.pos, off, undefined, { legal: true, yaw: car.yaw }), { top: 10, side: 2 });
-    }
+    car.blink = 0;
+    release(g, car);
     car.keep = false;
     car.taken = false;
   }
@@ -242,27 +356,37 @@ export class Taxi {
     if (!n) return;
     if (n.state === 'riding') { this.#light(n); this.game.boarding.unseat(); this.game.player.riding = null; }
     this.now = null;
-    this.game.fleet.remove(n.car);
+    if (n.stop?.slot) n.stop.slot.busy = false;
+    if (n.car) this.game.fleet.remove(n.car);
   }
 
   update(dt) {
     const n = this.now;
     if (!n) return;
     const g = this.game, p = g.player;
+    if (n.state === 'finding') {
+      n.t += dt;
+      if (p.dead || g.capture.active || g.town.room || p.car) this.now = null;
+      else if (n.t > n.look) this.#found(n);
+      return;
+    }
     if (p.dead || g.capture.active || g.town.room || n.car.type === 'wreck' || !g.fleet.cars.includes(n.car)) { this.cancel(); return; }
     n.t += dt;
-    if (n.state === 'coming' && (n.drive.done || n.t > 45)) {
-      n.state = 'waiting';
+    n.drive?.tick?.(dt);
+    if (n.state === 'coming' && (n.drive.done || n.drive.lost || n.t > 100)) {
+      // let off the last of the way if he cannot get through
+      if (!n.drive.done) { n.car.place(n.stop.x, n.stop.z, n.stop.yaw, g.world); n.car.plan = n.car.berth = null; n.car.type = 'script'; this.#here(n); return; }
+      // somebody else got there first: he waits beside it
+      if (n.stop.slot && !this.#clear(n.stop.slot, n.car)) { n.stop.slot.busy = false; n.stop = { ...n.stop, slot: null, x: n.car.pos.x, z: n.car.pos.z }; }
       n.t = 0;
-      // a driver who cannot get through is let off the last of it
-      if (!n.drive.done) n.car.place(n.drive.end.x, n.drive.end.z, n.car.yaw, g.world);
-      n.car.ai = () => { n.car.pace = 0; n.car.vel.set(0, 0); };
-      g.sound.tone(380, 0.25, 0.2, 380);
-      g.hud.toast('Your cab is here. E beside it');
+      if (n.stop.slot) { n.state = 'parking'; n.drive = backIn(g, n.car, n.stop, n.stop.right); }
+      else this.#here(n);
+    } else if (n.state === 'parking') {
+      if (n.drive.done || n.t > 25) this.#here(n);
     } else if (n.state === 'waiting') {
-      if (n.t > WAIT) { g.hud.toast('Your cab gave up waiting'); this.#leave(); }
+      if (n.t > WAIT) { g.hud.toast(n.meter ? 'The cab drives off' : 'Your driver gave up waiting'); this.#leave(); }
     } else if (n.state === 'riding') {
-      const car = n.car, person = p.person, root = person.root, seat = seatOf(car, 'rear1');
+      const car = n.car, person = p.person, root = person.root, seat = seatOf(car, car.rig.t.seats.rearZ != null ? 'rear1' : 'passenger');
       root.position.set(seat.x, seat.y - hipsOf(person), seat.z);
       root.rotation.set(0, 0, 0);
       root.visible = true;
@@ -273,9 +397,9 @@ export class Taxi {
       n.ridden += car.speed * dt;
       this.#hop(n, dt);
       if (n.skip != null && (n.skip -= dt) <= 0) {
-        const route = n.route, before = route[route.length - 2] || route[0], end = n.drive.end;
+        const end = n.drive.end;
         const far = Math.hypot(end.x - car.pos.x, end.z - car.pos.z);
-        car.place(end.x, end.z, Math.atan2(end.x - before[0], end.z - before[1]), g.world);
+        car.place(end.x, end.z, n.stop?.yaw ?? car.yaw, g.world);
         g.world.buildings.prime(car.pos);
         g.clock.skip(far / 400);
         const fade = document.getElementById('fade');
@@ -285,6 +409,17 @@ export class Taxi {
         this.#out(true);
       } else if (n.drive.done) this.#out(true);
     }
+  }
+
+  // at the kerb, with the flashers going if it is not in a space
+  #here(n) {
+    const g = this.game, { car } = n;
+    n.state = 'waiting';
+    n.t = 0;
+    car.ai = () => { car.pace = 0; car.vel.set(0, 0); car.blink = n.stop.slot ? 0 : 3; };
+    if (n.meter) { g.hud.toast('A cab pulls over. E to get in'); return; }
+    g.sound.tone(380, 0.25, 0.2, 380);
+    g.hud.toast(`${car.auto ? 'Your car' : n.who} is here. E beside the car`);
   }
 
   // from off one shoulder of the car

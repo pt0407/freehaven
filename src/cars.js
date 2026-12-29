@@ -3,16 +3,17 @@
 import * as THREE from 'three';
 import { back } from './nav.js';
 import { Drivers } from './drivers.js';
-import { AROUND, CarWorks, FLEET, MODELS, swingDoor } from './cargen/index.js';
+import { AROUND, CarWorks, FLEET, HIRE, MODELS, swingDoor } from './cargen/index.js';
 import { loadCatalog } from './cargen/editor.js';
 import { GROW } from './scale.js';
 import { NIGHT } from './world.js';
 import { CASTERS } from './shadows.js';
 import { abroad } from './day.js';
+import { Chassis, fit } from './drive/chassis.js';
 import { clamp, damp, lerp, pick, wrap } from './util.js';
 
 // every kind that can be on the street, and how it goes
-export const KINDS = Object.fromEntries([...Object.keys(MODELS), ...Object.keys(FLEET)].map((kind) => (
+export const KINDS = Object.fromEntries([...Object.keys(MODELS).filter((k) => !MODELS[k].cabOnly), ...Object.keys(FLEET)].map((kind) => (
   [kind, { ...MODELS[FLEET[kind]?.model || kind].drive, ...FLEET[kind]?.drive }])));
 
 // How each kind drives, beyond its figures. turn: how fast the nose answers the
@@ -43,16 +44,20 @@ const FEEL = {
   'luxury SUV': { turn: 6.8, wheel: 4.3, side: 10.5, hold: 8, pull: 1.9, lean: 1.2, tail: 0.5, note: 0.86 },
   'estate': { turn: 9, wheel: 5, side: 12, hold: 9.4, pull: 1.9, lean: 0.85, tail: 0.5, note: 0.98 },
   'city car': { turn: 13, wheel: 7, side: 10.8, hold: 8.2, pull: 1.4, lean: 1.3, tail: 0.6, note: 1.34 },
+  'electric SUV': { turn: 9, wheel: 4.8, side: 12, hold: 10, pull: 1.6, lean: 0.85, tail: 0.5, note: 1.7 },
+  'classic saloon': { turn: 4.8, wheel: 3.4, side: 8, hold: 5.4, pull: 1.5, lean: 1.9, tail: 0.8, note: 0.7 },
+  'robotaxi': { turn: 9, wheel: 5, side: 11, hold: 10, pull: 1.4, lean: 0.8, tail: 0.3, note: 1.8 },
   'city bus': { turn: 2.6, wheel: 2.4, side: 6, hold: 6, pull: 1.2, lean: 1.6, tail: 0.3, note: 0.52 },
 };
 const PLAIN = FEEL.saloon;
+const INPUT = { steer: 0, throttle: 0, hand: false, brake: 0 };
 const PLAINLY = { power: 1, top: 1, side: 1, brake: 1, grip: 1, turn: 1, lean: 1 };
 
 // how often each is met: a lot of cabs, this being New York
-const TRAFFIC = [...Object.keys(MODELS).map((k) => [k, MODELS[k].weight]), ['taxi', 15], ['ambulance', 0.6], ['icecream', 0.5]];
+const TRAFFIC = [...Object.keys(MODELS).filter((k) => MODELS[k].weight).map((k) => [k, MODELS[k].weight]), ...HIRE.map((k) => [k, FLEET[k].cab]), ['ambulance', 0.6], ['icecream', 0.5]];
 // and away from it hardly a cab; the further out, the more pickups
-const OUT = [['downtown', { taxi: 0.1 }], ['town', { taxi: 0.04, transit: 0.4, pickup: 2.2, 'family SUV': 1.6, 'delivery van': 1.2 }], ['country', { taxi: 0, transit: 0, pickup: 5, 'off-roader': 2.4, 'family SUV': 1.6, supercar: 0.15, 'grand tourer': 0.3, 'sports car': 0.3, 'electric hypercar': 0.1, 'luxury saloon': 0.2, 'city car': 0.4, 'classic muscle': 2, icecream: 0 }]];
-const MIXES = Object.fromEntries(OUT.map(([place, more]) => [place, TRAFFIC.map(([k, w]) => [k, w * (more[k] ?? more[MODELS[k]?.class] ?? 1)])]));
+const OUT = [['downtown', {}, 1], ['town', { transit: 0.4, pickup: 2.2, 'family SUV': 1.6, 'delivery van': 1.2 }], ['country', { transit: 0, pickup: 5, 'off-roader': 2.4, 'family SUV': 1.6, supercar: 0.15, 'grand tourer': 0.3, 'sports car': 0.3, 'electric hypercar': 0.1, 'luxury saloon': 0.2, 'city car': 0.4, 'classic muscle': 2, icecream: 0 }]];
+const MIXES = Object.fromEntries(OUT.map(([place, more, hire]) => [place, TRAFFIC.map(([k, w]) => [k, FLEET[k]?.cab ? FLEET[k].out * hire : w * (more[k] ?? more[MODELS[k]?.class] ?? 1)])]));
 const mixAt = (x, z) => { const out = abroad.at?.(x, z); return !out ? TRAFFIC : MIXES[out.feet > 0.4 ? 'downtown' : out.feet > 0.02 ? 'town' : 'country']; };
 function draw(list) {
   let at = Math.random() * list.reduce((sum, [, w]) => sum + w, 0);
@@ -85,6 +90,9 @@ export class Garage {
   }
 }
 
+// the way the steering column points, for the wheel to turn about
+const COLUMN = new THREE.Vector3(0, Math.sin(0.35), Math.cos(0.35));
+
 export class Car {
   constructor(kind, rig, works) {
     const t = rig.t;
@@ -94,6 +102,8 @@ export class Car {
     // a squad car is a full-size saloon that has been worked on
     if (kind === 'police' || kind === 'patrol') this.feel = { ...this.feel, turn: 10, side: 13, hold: 10, lean: 0.8 };
     this.pos = this.mesh.position;
+    this.auto = !!FLEET[kind]?.auto;  // drives itself: nobody at the wheel
+    this.pilotless = !!model.pilotless;
     this.armour = model.tricks?.includes('armour') ? 0.35 : 1;
     this.tune = null;                 // what its tricks are doing to it: tricks.js
     this.radius = t.r;
@@ -124,6 +134,8 @@ export class Car {
     this.sway = { pitch: [0, 0], roll: [0, 0], lift: [0, 0] };
     this.was = 0;                     // forward speed last step
     this.flight = null;               // the one with thrusters: thrusters.js
+    this.chassis = new Chassis(fit(this.spec, this.feel, this));
+    this.on = { traction: 1, paved: true, slope: 0, power: 1, side: 1, top: 1, pull: 0, free: false };
   }
 
   get speed() { return Math.hypot(this.vel.x, this.vel.y); }
@@ -193,58 +205,62 @@ export class Car {
     return out;
   }
 
-  drive(dt, input, world) {
+  // One step of driving, whoever has the wheel: the player, the police, a driver in
+  // traffic near by, or nobody. The engine, the tyres and the weight of it are in
+  // drive/chassis.js; here is what this game does to a car on top of that.
+  // `rate`: how finely it is worked out, in steps a second
+  drive(dt, input, world, rate = 240, lane = false) {
     this.flight?.step(dt, input, world);
-    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    const rx = -fz, rz = fx;          // the driver's right
-    let ahead = this.vel.x * fx + this.vel.y * fz;
-    let side = this.vel.x * rx + this.vel.y * rz;
-    const air = this.airborne > 0.05;
-    const { wheels } = this.spec, tune = this.tune || PLAINLY, top = this.spec.top * tune.top, brake = this.spec.brake * tune.brake;
-    const gone = this.lost.filter(Boolean).length;
-    const flipped = Math.abs(this.tip.a) > 0.7;
+    const { chassis, on, spec } = this, air = this.airborne > 0.05, tune = this.tune || PLAINLY;
+    const gone = this.lost.filter(Boolean).length, flipped = Math.abs(this.tip.a) > 0.7;
     this.knock = Math.max(0, this.knock - dt);
-    const grip = this.spec.grip * tune.grip * (1 - gone * 0.2) * (this.knock ? 0.35 : 1);
-    const power = this.spec.power * tune.power * clamp(1 - this.damage / 160, 0.35, 1) * (1 - gone * 0.22);
     if (flipped) input = null;
-    const throttle = input?.throttle || 0;
-    const hand = !!input?.hand;
+    const throttle = input?.throttle || 0, hand = !!input?.hand;
+    // what others have done to it since: knocks, pushes, a tow, a blast
+    let fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), rx = -fz, rz = fx;
+    let ahead = chassis.along = this.vel.x * fx + this.vel.y * fz, side = chassis.across = this.vel.x * rx + this.vel.y * rz;
+    chassis.yaw = -this.yawRate;
     this.throttle = throttle;
-    // the wheel goes over slower the faster the car is going, and comes back at once
-    const feel = this.feel, fast = Math.abs(ahead);
-    const want = input?.steer || 0;
-    const back = !want || Math.sign(want) !== Math.sign(this.steer);
-    this.steer += (want - this.steer) * damp(back ? 13 : feel.wheel / (1 + fast / 28), dt);
-    // a bent front end, or a wheel short, drags to one side
-    const pull = this.bent + ((this.lost[0] ? -0.2 : 0) + (this.lost[1] ? 0.2 : 0)) + ((this.lost[2] ? -0.08 : 0) + (this.lost[3] ? 0.08 : 0));
-    this.braking = !!input && (hand || (throttle < 0 && ahead > 0.5) || (throttle > 0 && ahead < -0.5));
+    this.braking = !!input && (hand || (input.brake || 0) > 0.05 || (throttle < 0 && ahead > 0.5) || (throttle > 0 && ahead < -0.5));
     if (!air) {
-      if (throttle > 0) ahead += (ahead < -0.5 ? brake : power * clamp(1 - Math.abs(ahead / top) ** feel.pull, 0, 1)) * throttle * dt;
-      else if (throttle < 0) ahead += (ahead > 0.5 ? brake : ahead > -9 ? power * 0.6 : 0) * throttle * dt;
-      // little drags on a car under power; off the throttle the engine holds it back
-      const [drag, road] = flipped ? [1.4, 9] : !input ? [1.6, 3] : throttle > 0 ? [0.015, 0.4] : [0.12, 0.9];
-      ahead -= ahead * drag * dt + Math.sign(ahead) * Math.min(Math.abs(ahead), road * dt);
-      // power to the back wheels steps the tail out; to the front, it runs wide
-      const lively = wheels === 'rwd' && throttle > 0 && Math.abs(this.steer) > 0.6 && ahead > 4 && ahead < 24;
-      // the tyres bite harder against a slide the faster it goes: it stays where it is pointed
-      const bite = feel.hold * (grip / this.spec.grip) * (lively ? 1 - 0.34 * feel.tail : 1) * (1 + fast / 55);
-      side *= Math.exp(-(hand ? 1.3 : bite) * dt);
-      if (hand) ahead -= Math.sign(ahead) * Math.min(Math.abs(ahead), 6 * dt);
-      const lock = lerp(0.62, 0.15, clamp(fast / 34, 0, 1));
-      let turn = -ahead / this.wheelbase * Math.tan(this.steer * lock + pull * clamp(Math.abs(ahead) / 12, 0, 1));
-      // the tyres only hold so much: faster means a wider line
-      const most = feel.side * tune.side * (grip / this.spec.grip) * (hand ? 1.45 : 1) * (wheels === 'fwd' && throttle > 0 ? 0.9 : 1) / Math.max(4, fast);
-      turn = clamp(turn, -most, most) * (hand ? 1.35 : 1);
-      // knocked, or nobody steering: it spins on until it stops
-      if (input && !this.knock) this.yawRate += (turn - this.yawRate) * damp((!want && !pull ? 1.4 : 1) * feel.turn * tune.turn, dt);
-      else this.yawRate *= Math.exp(-(input ? 1.4 : 2.4) * dt);
-      this.yaw += this.yawRate * dt;
-    }
+      // a knock leaves it sliding, and with nobody in it, or on its side, it only scrapes to a stop
+      if (!input || this.knock > 0) {
+        const [drag, road] = flipped ? [1.4, 9] : !input ? [0.5, 3] : [0.12, 0.9], bite = spec.grip * (this.knock ? 2.2 : 6);
+        ahead -= ahead * drag * dt + Math.sign(ahead) * Math.min(Math.abs(ahead), road * dt);
+        side *= Math.exp(-bite * dt);
+        this.yawRate *= Math.exp(-(input ? 1.4 : 2.4) * dt);
+        this.yaw += this.yawRate * dt;
+        this.steer += ((input?.steer || 0) - this.steer) * damp(4, dt);
+        chassis.along = ahead; chassis.across = side; chassis.slide = this.steer;
+        fx = Math.sin(this.yaw); fz = Math.cos(this.yaw); rx = -fz; rz = fx;
+      } else {
+        // a bent front end, or a wheel short, drags to one side
+        on.pull = this.bent + (this.lost[0] ? -0.2 : 0) + (this.lost[1] ? 0.2 : 0) + (this.lost[2] ? -0.08 : 0) + (this.lost[3] ? 0.08 : 0);
+        on.traction = this.surface(world) * tune.grip * (1 - gone * 0.2);
+        on.paved = this.paved !== false;
+        on.power = tune.power * clamp(1 - this.damage / 160, 0.35, 1) * (1 - gone * 0.22);
+        on.top = tune.top;
+        on.side = tune.side;
+        on.slope = Math.tan(-this.mesh.rotation.x || 0);
+        chassis.step(dt, { steer: clamp((input.steer || 0) * (tune.turn > 1 ? 1.06 : 1), -1, 1), pedal: throttle, hand, brake: input.brake || 0 }, on, rate);
+        this.yaw -= chassis.turned || 0;
+        chassis.turned = 0;
+        this.yawRate = -chassis.yaw;
+        ahead = chassis.along;
+        side = chassis.across;
+        // brakes that have been worked on: the rest of what they do
+        if (tune.brake > 1 && this.braking && Math.abs(ahead) > 1) ahead -= Math.sign(ahead) * Math.min(Math.abs(ahead), 9 * (tune.brake - 1) * dt);
+        this.steer = Math.abs(ahead) > 3 ? chassis.slide : chassis.steer;
+        fx = Math.sin(this.yaw); fz = Math.cos(this.yaw); rx = -fz; rz = fx;
+      }
+    } else { this.yaw += this.yawRate * dt; this.yawRate *= Math.exp(-0.3 * dt); }
     if ((flipped || gone) && this.speed > 3 && Math.random() < dt * 14) this.scrape = true;
-    this.vel.set(fx * ahead + rx * side, fz * ahead + rz * side);
-    this.drift = !air && Math.abs(side) > 3.5 && Math.abs(ahead) > 7 ? Math.abs(side) : 0;
+    if (!air) this.vel.set(fx * ahead + rx * side, fz * ahead + rz * side);
+    this.drift = !air && Math.abs(ahead) > 7 && (Math.abs(side) > 2.6 || (hand && Math.abs(side) > 1.2)) ? Math.abs(side) : 0;
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.y * dt;
+    // (in traffic it is on its lane, and the lane knows how high it lies)
+    if (lane) { this.roll(dt, ahead, this.yawRate); return; }
     this.#walls(world);
     const fall = this.airborne > 0.1 ? this.vy : 0;
     this.#ground(dt, world);
@@ -256,6 +272,26 @@ export class Car {
     this.#lie(dt, world);
     this.mesh.rotation.y = this.yaw;
     this.roll(dt, ahead, this.yawRate, hand);
+  }
+
+  // One moment of a driver in traffic: steer for `aim`, a point of the lane ahead, and
+  // gain or lose `accel` metres a second each second. `high` is how the lane lies here
+  follow(dt, aim, accel, world, high, near) {
+    const { chassis, on } = this, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw), back = this.wheelbase * 0.5;
+    const dx = aim.x - this.pos.x + fx * back, dz = aim.z - this.pos.z + fz * back, gap = Math.max(2.5, Math.hypot(dx, dz)), v = this.forward;
+    const bend = -2 * (dx * fz - dz * fx) / (gap * gap), foot = accel < -3 && v < 0.4 ? -1 : chassis.foot(accel, on);
+    INPUT.steer = chassis.wheel(bend, v);
+    INPUT.throttle = Math.max(0, foot);
+    INPUT.brake = Math.max(0, -foot);
+    this.drive(dt, INPUT, world, near ? 120 : 60, true);
+    this.pos.y = high(this.pos.x, this.pos.z);
+    this.airborne = 0;
+    if (near) { this.#lie(dt, world); this.mesh.rotation.y = this.yaw; } else this.mesh.rotation.set(0, this.yaw, 0);
+  }
+
+  // how much the road holds, wet, white or dry. Looked up now and then
+  surface(world) {
+    return Car.weather?.() ?? 1;
   }
 
   // the whole car takes the slope under its four wheels: kerbs, ramps, then nose-down in the air
@@ -306,7 +342,9 @@ export class Car {
       body.rotation.z += ((this.lost[1] || this.lost[3]) - (this.lost[0] || this.lost[2])) * -0.07;
     }
     if (!locked) this.spin = (this.spin + ahead / this.radius * dt) % (Math.PI * 2);
-    const turn = -this.steer * lerp(0.55, 0.18, clamp(Math.abs(ahead) / 30, 0, 1));
+    const turn = -this.steer * lerp(0.56, 0.12, clamp(Math.abs(ahead) / 30, 0, 1) ** 0.6);
+    this.helm = turn * 5.4;                                // some fifteen to one, eased for the hands
+    if (this.rig.helm?.visible) this.rig.helm.quaternion.setFromAxisAngle(COLUMN, -this.helm);
     this.pivots.forEach((p, i) => p.rotation.set(locked && i > 1 ? p.rotation.x : this.spin, i < 2 ? turn : 0, 0));
   }
 
@@ -330,7 +368,7 @@ export class Car {
       }
       swingDoor(this.works, this.rig, d.at, name);
     }
-    this.works.lamps(this.rig, { brake: this.braking, flash: this.type === 'police' || this.trick?.siren ? 1 + (Math.floor(time * 5) % 2) : 0, on: this.type === 'parked' && !this.starting || this.type === 'wreck' ? 0 : NIGHT.value > 0.25 ? 2 : 1, back: this.type !== 'parked' && this.forward < -0.3, blink: this.blink && time % 0.8 < 0.45 ? this.blink : 0 });
+    this.works.lamps(this.rig, { brake: this.braking, flash: this.type === 'police' || this.trick?.siren ? 1 + (Math.floor(time * 5) % 2) : 0, on: this.type === 'parked' && !this.starting || this.type === 'wreck' ? 0 : this.beam != null ? (this.beam ? 2 : 0) : NIGHT.value > 0.25 ? 2 : 1, back: this.type !== 'parked' && this.forward < -0.3, blink: this.blink && time % 0.8 < 0.45 ? this.blink : 0 });
   }
 
   #walls(world) {
@@ -466,7 +504,7 @@ export class Fleet {
       if (d < near * 0.6 || d > 130 || seen(p.x, p.z, 80) || !this.free(p.x, p.z, 7) || !this.world.onRoad(p.x, p.z)) continue;
       // nobody leaves a car across the wash or the garage
       if (this.clear?.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < 8)) continue;
-      const car = this.add(this.garage.make(draw(mixAt(p.x, p.z).filter(([k]) => !['transit', 'taxi', 'ambulance', 'icecream'].includes(k)))));
+      const car = this.add(this.garage.make(draw(mixAt(p.x, p.z).filter(([k]) => !FLEET[k]?.cab && !['transit', 'ambulance', 'icecream'].includes(k)))));
       car.place(p.x, p.z, Math.atan2(p.fx * side, p.fz * side), this.world, -1e4);
       parked++;
       made++;
@@ -475,15 +513,8 @@ export class Fleet {
 
   update(dt, at, playerInput, people) {
     this.time = (this.time || 0) + dt;
-    // paint mirrors buildings where there are streets, and open sky where there are none
-    if (!((this.looked = (this.looked ?? 0) - dt) > 0)) {
-      this.looked = 1;
-      let streets = 0;
-      for (const e of this.nav.around(at.x, at.z, 140, true)) if (!e.quick && !e.ramp) streets++;
-      this.built = clamp((streets - 1) / 20, 0, 1);
-    }
     this.drivers.untie(dt);
-    AROUND.town.value += ((AROUND.real ? 0 : this.built) - AROUND.town.value) * damp(0.8, dt);
+    AROUND.town.value = -1;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const car = this.cars[i];
       const far = Math.hypot(car.pos.x - at.x, car.pos.z - at.z);
@@ -498,9 +529,13 @@ export class Fleet {
         car.rig.near.visible = !plain;
         car.rig.far.visible = plain;
       }
+      if (car.rig.helm) car.rig.helm.visible = !plain && far < 14;
       car.impact = 0;
       if (car.type === 'script') { car.ai?.(dt); car.roll(dt, car.pace || 0, 0); car.mesh.rotation.y = car.yaw; }
       else if (car.type === 'traffic') {
+        // near him they are driven, each with its own engine and tyres; farther off they only follow the lane
+        car.real = far < (car.real ? 82 : 72) + (car.edge?.quick ? 40 : 0) && !car.knock;
+        car.close = far < 45;
         car.owed = (car.owed || 0) + dt;
         // once a picture, though the driven ones take two steps to it; far off it
         // is drawn as a plain shape, and 30 steps a second is plenty
@@ -539,7 +574,7 @@ export class Fleet {
     const quick = car.pace > 13;
     if (car.edge.pace) {
       // it knows where it will turn, and is slow enough by the time it gets there
-      car.ahead ||= this.nav.next(car.edge, car.dir, true, car.edge.quick ? 0.86 : 0.75);
+      car.ahead ||= this.nav.onward(car, car.edge.quick ? 0.86 : 0.75);
       const left = Math.max(0, car.edge.len - car.s), then = this.#pace(car, car.ahead.edge) * (car.ahead.edge.quick || car.edge.quick ? 1 : 0.8);
       if (then < want) want = Math.min(want, Math.sqrt(then * then + 5 * left));
       if (car.edge.quick && car.ahead.edge.ramp && left < 420) car.lane = 2;
@@ -596,10 +631,25 @@ export class Fleet {
     // nobody creeps out of a jam through a person
     if (want < 0.5 && !car.waiting && !someone) car.held += dt; else car.held = 0;
     if (car.held > 9) want = 2;       // nudge out of a jam
-    car.pace = car.pace < want ? Math.min(want, car.pace + 3.5 * dt) : Math.max(want, car.pace - 12 * dt);
-    car.s += car.pace * dt;
+    if (car.real) {
+      // its foot, its wheel, and then where along the lane that has brought it
+      const side = (car.off ?? this.nav.laneAt(car.edge, car.lane || 0)) + (car.aside || 0), d = car.s + clamp(3 + car.pace * 0.55, 4, 26);
+      const far2 = d > car.edge.len && car.ahead, aim = far2 ? this.nav.point(car.ahead.edge, car.ahead.dir, Math.min(car.ahead.edge.len, d - car.edge.len), this.nav.laneAt(car.ahead.edge, car.lane || 0) + (car.aside || 0), {}) : this.nav.point(car.edge, car.dir, Math.min(d, car.edge.len), side, {});
+      const over = car.edge.air ? (x, z) => this.world.along?.(x, z, fx, fz) ?? this.world.floorAt(x, z, 1e4) : (x, z) => this.world.floorAt(x, z, car.pos.y);
+      car.follow(dt, aim, want < 0.05 && car.pace < 0.6 ? -4 : clamp((want - car.pace) * 4, -10, 3), this.world, over, car.close && !car.edge.air);
+      car.pace = Math.max(0, car.forward);
+      const at = this.nav.point(car.edge, car.dir, Math.min(car.s, car.edge.len), side, {}), out = (car.pos.z - at.z) * at.fx - (car.pos.x - at.x) * at.fz;
+      car.s += clamp((car.pos.x - at.x) * at.fx + (car.pos.z - at.z) * at.fz, 0, 3);
+      const off = out - clamp(out, -0.5, 0.5), k = off * damp(1.2, dt);
+      car.pos.x += at.fz * k; car.pos.z -= at.fx * k;
+      car.heading = car.yaw;
+      car.lead = want;
+    } else {
+      car.pace = car.pace < want ? Math.min(want, car.pace + 3.5 * dt) : Math.max(want, car.pace - 12 * dt);
+      car.s += car.pace * dt;
+    }
     if (car.s >= car.edge.len) {
-      const next = car.ahead && this.nav.edges.has(car.ahead.edge) ? car.ahead : this.nav.next(car.edge, car.dir, true, 0.75);
+      const next = car.ahead && this.nav.edges.has(car.ahead.edge) ? car.ahead : this.nav.onward(car);
       car.ahead = null;
       if (car.edge.ramp && next.edge.quick) car.lane = 2;
       car.s -= car.edge.len;
@@ -623,6 +673,7 @@ export class Fleet {
       }
     }
     if (car.pulled) { car.aside = (car.aside || 0) + clamp(aside - (car.aside || 0), -2.8 * dt, 2.8 * dt); if (!aside && Math.abs(car.aside) < 0.02) { car.aside = 0; car.pulled = false; } }
+    if (car.real) { this.#signal(car); return; }
     const p = this.nav.point(car.edge, car.dir, car.s, (car.off ?? lane) + (car.aside || 0));
     const t = damp(car.pace > 13 ? 9 : 5, dt);
     const nx = car.pos.x + (p.x - car.pos.x) * t, nz = car.pos.z + (p.z - car.pos.z) * t;
@@ -644,7 +695,7 @@ export class Fleet {
   #signal(car) {
     const { edge } = car, left = edge.len - car.s;
     // in town the way on is picked a little before the corner, so it can be shown
-    if (!edge.pace && !car.ahead && left < 26) car.ahead = this.nav.next(edge, car.dir, true, 0.75);
+    if (!edge.pace && !car.ahead && left < 26) car.ahead = this.nav.onward(car);
     let way = 0;
     if (car.ahead && left < (edge.pace ? 70 : 26)) {
       const a = this.nav.point(edge, car.dir, edge.len, 0, {}), b = this.nav.point(car.ahead.edge, car.ahead.dir, Math.min(6, car.ahead.edge.len), 0, {}), turn = a.fx * b.fz - a.fz * b.fx;

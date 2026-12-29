@@ -1,64 +1,46 @@
-// How the picture looks: the time of day off the clock, and Ultra (U), which adds ambient
-// occlusion, bloom, colour grading, finer shadows and more pixels.
+// How the picture looks: the light of the hour off the clock and the weather, rooms, and
+// how a picture is put together (light/picture.js: soft edges, dark corners, glow, what
+// the eye is used to, colours like a camera's). Ultra (U) adds light seen in the air,
+// mirrors of the real street, finer shadows and more pixels.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { AIR, set, put } from './shade.js';
-import { sunAt, palette } from './sky.js';
+import { AIR, SHARED, set, put } from './shade.js';
+import { sunAt } from './sky.js';
 import { Heights } from './field.js';
 import { RoomLight } from './roomlight.js';
 import { NIGHT } from './world.js';
+import { awake } from './bldgen/materials.js';
 import { settings } from './settings.js';
-import { Eye } from './eye.js';
+import { Picture } from './light/picture.js';
+import { follow } from './light/motion.js';
 import { Beams } from './beams.js';
 import { Lantern } from './lantern.js';
 import { Mirrors } from './mirrors.js';
 
 const RAD = Math.PI / 180;
+// at night the lamps count for this much of what a camera set for them would show, so that
+// is given back when the picture is made; and how bright a street under lamps is, as a power of two
+const DARKER = 0.625, NIGHTLY = -5;
+// how many pixels the picture has to a point of the screen
+const CANVAS = 1.6;
 const smooth = (a, b, v) => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
 const mix = (a, b, k) => a + (b - a) * k;
 const CLEAR = { sun: 1, fog: 1, sky: 1, rain: 0, cover: 0, snow: 0 };
-const p3 = new THREE.Vector3(), p4 = new THREE.Vector3(), grey = new THREE.Color(), p3c = new THREE.Color();
+const put3 = (row, r, g, b) => set(row, r, g, b), scale3 = (row, k) => { for (let i = row * 4; i < row * 4 + 3; i++) AIR[i] *= k; };
+const where = new THREE.Matrix4(), CAR = [0, 0.88, 0], MAN = [0, 0.99, 0], MANS = [0.5, 0.95, 0.5], size3 = [0, 0, 0];
+// the picture is laid out finer than the scene is drawn: a few pictures add up to it
+export const FINER = 0.8;
 export const LAMPS = { street: [4.4, 3.25, 1.95] };
 const SIGNAL = { red: [1, 0.1, 0.05], amber: [1, 0.55, 0.06], green: [0.08, 1, 0.42] };
 const SHOPS = [[1.5, 1.15, 0.72], [1.25, 1.2, 1.05], [1.6, 1.0, 0.55], [1.1, 1.2, 1.3], [1.5, 1.2, 0.8]];
-
-const GRADE = {
-  uniforms: { tDiffuse: { value: null }, texel: { value: new THREE.Vector2() }, time: { value: 0 }, mood: { value: new THREE.Vector4(1.1, 0.18, 0.01, 0.01) } },
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 texel; uniform float time; uniform vec4 mood; varying vec2 vUv;
-void main() {
-  vec3 c = texture2D(tDiffuse, vUv).rgb;
-  vec3 near = (texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb
-    + texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb) * 0.25;
-  c += clamp(c - near, -0.08, 0.08) * 0.55;                       // sharpen
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = mix(vec3(l), c, mood.x);                                    // as much colour as the hour has
-  c = clamp(c, 0.0, 1.0);
-  c = mix(c, c * c * (3.0 - 2.0 * c), mood.y);                    // and contrast
-  c += vec3(1.0, 0.35, -0.9) * mood.z * l + vec3(-0.6, 0.0, 1.0) * mood.w * (1.0 - l) * (1.0 - l);
-  vec2 d = vUv - 0.5;
-  c *= 1.0 - dot(d, d) * 0.42;                                    // darker corners
-  c += (fract(sin(dot(vUv * 913.0 + time, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.018;
-  gl_FragColor = vec4(c, 1.0);
-}`,
-};
 
 export class Look {
   constructor(game) {
     this.game = game;
     const { scene, sun } = game;
-    this.hemi = scene.children.find((o) => o.isHemisphereLight);
     this.sky = game.sky;
     this.way = new THREE.Vector3();          // to the sun
     this.moon = new THREE.Vector3();
     this.light = new THREE.Vector3(0, 1, 0); // to whichever of them is lighting things
-    this.tone = {};
     this.night = 0;
     this.inside = false;
     this.last = performance.now();
@@ -67,7 +49,9 @@ export class Look {
     this.heights = new Heights(game);
     this.lamps = game.lamps;
     this.rooms = new RoomLight(game);
-    this.eye = new Eye(game);
+    // `used`: how bright a view the eye is used to, as a power of two; `asked`: what the hour asks for
+    this.seeing = { used: { value: -2.15 }, asked: { value: 1 } };
+    this.picture = new Picture(game.renderer, SHARED, this.seeing);
     this.lantern = new Lantern(game);
     this.mirrors = new Mirrors(game);
     this.#stand();
@@ -101,93 +85,62 @@ export class Look {
 
   // the light at any minute of the day, under whatever weather there is
   hour(h) {
-    const { scene, sun, renderer } = this.game, w = { ...CLEAR, ...this.game.weather?.now }, u = this.sky.uniforms;
+    const { scene, sun } = this.game, w = { ...CLEAR, ...this.game.weather?.now }, { sky } = this, u = sky.uniforms, hop = Math.abs(h - (this.clocked ?? h));
     this.inside = false;
-    this.sky.dome.visible = true;
+    // hours later at a stroke: nothing of the last picture belongs in this one
+    if (hop > 0.2 && hop < 23.8) this.picture.forget();
+    this.clocked = h;
+    sky.dome.visible = true;
     sunAt(h, this.way);
-    const up = Math.asin(this.way.y) / RAD, t = palette(up, this.tone);
-    const night = (this.night = 1 - smooth(-8, 5, up)), lid = w.cover;
-    // under cloud there is no blue and no glow, only an even grey
-    grey.copy(t.zenith).lerp(t.horizon, 0.55);
-    const l = grey.r * 0.2126 + grey.g * 0.7152 + grey.b * 0.0722;
-    grey.lerp(p3c.setRGB(l * 0.96, l, l * 1.07), 0.75).multiplyScalar(0.72);
-    u.veil.value.copy(grey).multiplyScalar(1.25);
-    t.zenith.lerp(p3c.copy(grey).multiplyScalar(0.95), lid);
-    t.horizon.lerp(p3c.copy(grey).multiplyScalar(1.12), lid);
-    t.glow.multiplyScalar((1 - lid) ** 1.5);
-    if (night > 0 && lid > 0) {
-      const under = 0.024 * night * lid;
-      for (const c of [t.zenith, t.horizon, u.veil.value]) { c.r += under * 1.12; c.g += under * 0.86; c.b += under * 0.7; }
-    }
-    set(0, this.way.x, this.way.y, this.way.z);
-    set(1, t.zenith.r, t.zenith.g, t.zenith.b);
-    set(2, t.horizon.r, t.horizon.g, t.horizon.b);
-    set(3, t.glow.r, t.glow.g, t.glow.b, mix(90, 28, smooth(12, 0, up)));
+    const up = Math.asin(this.way.y) / RAD, night = (this.night = 1 - smooth(-8, 5, up)), lid = w.cover, flash = this.game.weather?.flash || 0;
+    // what was laid over the light of the last picture (a room, a flash, high walls) comes off again
+    if (this.touched) { sky.last[0] = 9; this.touched = false; }
+    sky.light(this.way, { cover: lid, rain: w.rain, snow: w.snow, fog: w.fog });
 
     // the sun until it is under, then the moon, with a moment of neither between
     sunAt((h + 12.8) % 24, this.moon);
     const age = (this.game.clock.day + 11) % 29.5 / 29.5, full = 0.5 - 0.5 * Math.cos(age * Math.PI * 2);
-    const moonlit = smooth(-5.5, -11, up);
-    const most = Math.max(t.sun.r, t.sun.g, t.sun.b);
+    const moonlit = smooth(-5.5, -11, up), open = this.#open(), { r, g, b } = sky.sunlight, most = Math.max(r, g, b);
     if (moonlit > 0) {
       this.light.copy(this.moon);
       if (this.light.y < 0.45) { this.light.y = 0.45; this.light.normalize(); }
       sun.color.setRGB(0.62, 0.74, 1);
-      sun.intensity = (0.22 + 0.4 * full) * moonlit * (1 - lid * 0.75);
+      // the moon is nothing much beside street lamps
+      sun.intensity = (0.1 + 0.2 * full) * moonlit * (1 - lid * 0.75) * mix(0.42, 1, open);
     } else {
       this.light.copy(this.way);
       if (this.light.y < 0.035) { this.light.y = 0.035; this.light.normalize(); }
-      if (most > 0) sun.color.copy(t.sun).multiplyScalar(1 / most);
-      sun.intensity = most * w.sun;
+      if (most > 0) sun.color.copy(sky.sunlight).multiplyScalar(1 / most);
+      sun.intensity = most * Math.PI;
     }
     this.moonlit = moonlit;
     u.moonWay.value.copy(this.moon);
     u.phase.value = age * Math.PI * 2;
-    u.stars.value = smooth(-5, -12, up) * (1 - lid);
-    u.sunTint.value.copy(t.sun).multiplyScalar(1 - lid);
-    u.lit.value.copy(t.lit).multiplyScalar(1 - lid * 0.7);
-    u.dim.value.copy(t.dim).multiplyScalar(1 - lid * 0.25);
-    u.cover.value = lid;
-    u.amount.value = 1;
-    // the clouds go round about once in two days
-    u.drift.value = (this.game.clock.total / 2880) % 1;
-    u.ground.value.copy(t.horizon).multiplyScalar(0.34);
+    u.moonlight.value = moonlit * full * (1 - lid);
 
-    // the streets throw some of it back up
-    // (what comes off the sunlit parts is known place by place: field.js. This is the rest)
-    const flat = Math.max(this.light.y, 0.12) * sun.intensity * 0.15;
+    // what comes off the sunlit parts of the streets, place by place: field.js
     set(13, sun.color.r * sun.intensity * 0.42, sun.color.g * sun.intensity * 0.385, sun.color.b * sun.intensity * 0.34, 1);
-    // by day clean, with the blue of the shade taken down as the eye does, in the evening
-    // richer, at night cool in the shadows
-    const golden = smooth(-4, 3, up) * smooth(22, 6, up) * (1 - lid);
-    set(14, mix(1.08, 1.02, lid) + 0.07 * golden, mix(0.12, 0.2, night), 0.006 + 0.022 * golden, mix(-0.018, 0.018, night));
-    set(4, sun.color.r * flat + 0.115 * night, sun.color.g * flat + 0.088 * night, sun.color.b * flat + 0.066 * night,
-      1 / (mix(2700, 1700, night) * settings.values.view * w.fog));
-    put(5, 3, w.fog < 0.2 ? 60 : mix(420, 150, lid));
-    this.hemi.color.copy(t.zenith).lerp(t.horizon, 0.5);
-    this.hemi.groundColor.setRGB(0.16, 0.14, 0.12).multiplyScalar(0.4 + 0.6 * (1 - night));
-    const tall = Math.max(this.hemi.color.r, this.hemi.color.g, this.hemi.color.b);
-    this.hemi.color.multiplyScalar(1 / tall);
-    this.hemi.intensity = mix(0.24, 0.13, night);
-    // a street of towers lives off the light of the sky; out in the open the sun does the work
-    const open = this.#open();
-    // and the moon is nothing much beside street lamps
-    sun.intensity *= moonlit <= 0 ? 1 + 0.16 * open : mix(0.42, 1, open);
-    scene.environmentIntensity = mix(mix(1.75, 1.08, open), 1.25, night);
-    scene.fog.color.copy(t.horizon);
-    renderer.toneMappingExposure = mix(1.12, 1.75, night ** 1.4) * mix(1, 1.22, lid * (1 - night)) * settings.values.brightness * this.eye.k;
+    // one sees so far, and what lies beyond is the sky
+    put(4, 3, 5400 * settings.values.view * Math.min(1, Math.max(0.12, w.fog * 1.1)));
+    this.haze = Math.min(1, Math.max(0, 1700 / (mix(2700, 1700, night) * settings.values.view * w.fog) - 1.2) * 0.12);
+    if (flash > 0.01) {
+      for (const row of [1, 2, 4]) for (let c = 0; c < 3; c++) AIR[row * 4 + c] += flash * [0.8, 0.88, 1][c] * (row === 1 ? 1.4 : 0.5);
+      this.touched = true;
+    }
+    scene.environmentIntensity = 1;
+    scene.fog.color.setRGB(...sky.skyline);
+    this.seeing.used.value = mix(-2.15, NIGHTLY, night);
+    this.seeing.asked.value = mix(1, 1 / DARKER, night ** 1.4) * settings.values.brightness;
     NIGHT.value = night;
-    this.game.world.lampGlass.emissiveIntensity = 0.3 + night * 9;
-    this.#bloom();
+    this.game.world.lampGlass.emissiveIntensity = 0.3 + night * 5.5;
+    awake(h, performance.now() / 1000);
   }
 
   // between high walls at night: hardly any sky gets down there
   alley(k = 1) {
-    const { sun, scene, renderer } = this.game;
-    sun.intensity *= 1 - 0.7 * k;
-    this.hemi.intensity *= 1 - 0.6 * k;
-    scene.environmentIntensity *= 1 - 0.55 * k;
-    renderer.toneMappingExposure *= 1 - 0.1 * k;
+    this.game.sun.intensity *= 1 - 0.7 * k;
+    for (const row of [1, 2, 3, 4, 14]) scale3(row, 1 - 0.55 * k);
+    this.touched = true;
   }
 
   // ---- rooms ----
@@ -198,7 +151,6 @@ export class Look {
   enter(room, door = null) {
     if (!room.parts) return;
     this.room = room;
-    this.eye.through(true);
     this.rooms.enter(room, door);
     if (room.view) {
       room.view.material.map = this.rooms.street.texture;
@@ -209,6 +161,7 @@ export class Look {
     this.indoors();
     this.update(this.game.player.at);
     this.rooms.reflect();
+    this.picture.forget();
   }
 
   // the shadow map drawn in to the size of the room
@@ -222,11 +175,11 @@ export class Look {
   leave() {
     if (!this.room) return;
     this.room = null;
-    this.eye.through(false);
     this.rooms.leave();
     this.game.graphics();
     this.hour(this.game.clock.hour);
     this.sky.reflect(0, true);
+    this.picture.forget();
   }
 
   flick() {
@@ -238,8 +191,8 @@ export class Look {
 
   // the sun cannot see into a room, so the room lights itself
   indoors() {
-    const { scene, sun, renderer } = this.game, { room } = this;
-    this.inside = true;
+    const { scene, sun } = this.game, { room } = this;
+    this.inside = this.touched = true;
     this.sky.dome.visible = false;
     if (room) {
       const { clock } = this.game;
@@ -262,73 +215,48 @@ export class Look {
       for (const m of room.solid || []) m.castShadow = !!beam;
       if (room.glow) room.glow.color.setScalar(room.lit ? 1.35 : 0.5);
       if (room.view) room.view.material.color.setScalar(mix(3.4, 1.3, this.night) * Math.min(1.6, Math.max(0.7, this.rooms.gain)));
-      this.hemi.intensity = 0;
       scene.environmentIntensity = 1;
       set(0, this.light.x, this.light.y, this.light.z);
-      set(4, 0, 0, 0, 1e-5);
+      set(4, 0, 0, 0, 1e6);
       put(1, 3, 0);
       set(5, 0, 0, 0);
-      renderer.toneMappingExposure = 0.92 * settings.values.brightness * this.eye.k;
+      this.seeing.used.value = -2.6;
+      this.seeing.asked.value = 0.9 * settings.values.brightness;
       NIGHT.value = 0;
       return;
     }
     sun.color.set(0xfff1dc);
     sun.intensity = 0.9;
     this.light.set(0.18, 0.93, -0.32);
-    this.hemi.color.set(0xfff4e4);
-    this.hemi.groundColor.set(0x8a7560);
-    this.hemi.intensity = 1.5;
+    // an even light from all round, where nobody has worked out a better one
+    put3(1, 0.5, 0.47, 0.43); put3(2, 0.21, 0.18, 0.15); put3(3, 0, 0, 0); put3(14, 0, 0, 0);
     scene.environmentIntensity = 0.3;
-    set(4, 0, 0, 0, 1e-5);
+    set(4, 0.3, 0.28, 0.25, 1e6);
     put(1, 3, 0);
     set(5, 0, 0, 0);
-    renderer.toneMappingExposure = settings.values.brightness;
+    this.seeing.used.value = -2.4;
+    this.seeing.asked.value = settings.values.brightness;
     NIGHT.value = 0;
   }
 
-  #bloom() {
-    if (!this.bloom) return;
-    const n = this.night;
-    Object.assign(this.bloom, { strength: mix(0.16, 0.62, n), radius: mix(0.35, 0.55, n), threshold: mix(1.6, 0.8, n) });
-  }
-
-  #compose() {
-    const { renderer, scene, camera } = this.game;
-    const composer = (this.composer = new EffectComposer(renderer));
-    composer.addPass(new RenderPass(scene, camera));
-    // occlusion at half size: the dearest pass here
-    const ao = new GTAOPass(scene, camera, 2, 2);
-    const size = ao.setSize.bind(ao);
-    ao.setSize = (w, h) => size(Math.ceil(w / 2), Math.ceil(h / 2));
-    ao.updateGtaoMaterial({ radius: 0.7, distanceExponent: 1.5, thickness: 1.2, scale: 1.2, samples: 9 });
-    ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 8 });
-    ao.blendIntensity = 0.85;
-    // it reads the depth the picture was drawn with, rather than drawing the
-    // whole street a second time for itself
-    for (const target of [composer.renderTarget1, composer.renderTarget2]) target.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);
-    composer.setSize(innerWidth, innerHeight);
-    ao.setGBuffer(composer.renderTarget1.depthTexture);
-    const occlude = ao.render.bind(ao);
-    ao.render = (r, write, read, ...rest) => {
-      // the composer swaps its two buffers, so follow whichever was just drawn
-      for (const m of [ao.gtaoMaterial, ao.pdMaterial, ao.depthRenderMaterial]) m.uniforms.tDepth.value = read.depthTexture;
-      this.beams.depth = read.depthTexture;
-      occlude(r, write, read, ...rest);
-    };
-    composer.addPass(ao);
-    composer.addPass(this.beams = new Beams(this.game));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.2, 0.4, 1.4);
-    composer.addPass(this.bloom);
-    composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GRADE);
-    composer.addPass(this.grade);
-    composer.addPass(new SMAAPass());
-    this.#bloom();
-  }
-
+  // Ultra's own light is in the shaders behind the kind of haze the scene has. They are
+  // made beside the running game and swapped in when they are there
   setUltra(on) {
+    const { scene, renderer, camera } = this.game;
+    this.plain ||= scene.fog;
+    this.rich ||= new THREE.FogExp2(0xb9c8d8, 1e-5);
+    this.rich.color = this.plain.color;
+    const want = on ? this.rich : this.plain, now = scene.fog, turn = this.turn = (this.turn || 0) + 1;
+    if (want !== now) {
+      if (this.game.last && renderer.compileAsync) {
+        scene.fog = want;
+        const made = renderer.compileAsync(scene, camera);
+        scene.fog = now;
+        made.finally(() => { if (this.turn === turn) scene.fog = want; });
+      } else scene.fog = want;
+    }
     this.ultra = on;
-    if (on && !this.composer) this.#compose();
+    if (on) this.beams ||= new Beams(this.game);
     settings.set('ultra', on);
     this.resize();
     this.game.extra?.set(on);
@@ -336,11 +264,14 @@ export class Look {
     return on;
   }
 
+  // `ratio` is the setting: the scene is drawn at a part of what the canvas has, and moving
+  // that part costs nothing but the drawing itself
   resize() {
-    if (!this.composer) return;
-    this.composer.setPixelRatio(this.game.ratio);
-    this.composer.setSize(innerWidth, innerHeight);
-    this.grade.uniforms.texel.value.set(1 / (innerWidth * this.game.ratio), 1 / (innerHeight * this.game.ratio));
+    const { renderer, ratio } = this.game, fine = Math.min(devicePixelRatio, this.ultra ? 2 : CANVAS);
+    if (renderer.getPixelRatio() !== fine) renderer.setPixelRatio(fine);
+    this.picture.share = Math.min(1, Math.round(ratio * FINER / fine * 50) / 50);
+    this.dots = innerHeight * fine * this.picture.share;
+    this.beams?.setSize(innerWidth * fine * this.picture.share, innerHeight * fine * this.picture.share);
   }
 
   // last thing before the picture is drawn: the pictures from above, and the sky's own
@@ -349,7 +280,6 @@ export class Look {
     if (this.inside && this.room) at = this.middle;
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
-    this.eye.update(dt, this.game.player.at || at, camera, this.inside);
     const reach = sun.shadow.camera.right, { shadows } = this.game;
     shadows.aim(at, this.light);
     put(6, 0, (AIR[24] + dt) % 600);
@@ -367,13 +297,14 @@ export class Look {
       put(1, 3, weather.wet);
       set(5, weather.snowed, weather.wet * weather.wet * 0.44, weather.now.rain);
       this.sky.uniforms.flash.value = weather.flash;
-      this.hemi.intensity += weather.flash * 2.5;
     }
     this.lantern.update(dt, this.game.player.at || at, smooth(0.12, 0.6, this.night));
     shadows.lantern = this.lantern;
     this.lights(dt);
     this.heights.update(dt, at, this.light, reach);
     this.lamps.update(dt, at, camera, smooth(0.12, 0.6, this.night), AIR[25]);
+    const { state } = this.game;
+    this.sky.update(dt, camera.position, state?.fx || 0, state?.fz || 0, AIR[25]);
     this.sky.reflect(dt);
   }
 
@@ -413,12 +344,12 @@ export class Look {
         const red = Math.floor(this.beat * 5) % 2, flash = 3.4 * (0.5 + 0.5 * Math.sin(this.beat * 34) ** 2);
         lamps.flash(car.pos.x, y + 1.9, car.pos.z, 17, red ? flash : 0, 0.05, red ? 0 : flash * 1.35, 1.1);
       }
-      if (car.type === 'parked' || !gloom || (car === player.car && car.dark)) continue;
-      const lit = gap < 170;
+      if (car.type === 'parked' && !car.beam || !gloom || car.dark && car === player.car || car.beam === 0) continue;
+      const lit = gap < 170, high = car.beam === 2 ? 1.55 : 1;
       for (const side of [-1, 1]) {
         const x = car.pos.x + sin * car.halfL + cos * car.halfW * 0.72 * side, z = car.pos.z + cos * car.halfL - sin * car.halfW * 0.72 * side;
         const own = car === this.lantern.car ? 1 - this.lantern.share : 1;
-        if (lit && side > 0 && own) lamps.flash(car.pos.x + sin * car.halfL, y + 0.95, car.pos.z + cos * car.halfL, 34, 2.1 * gloom * own, 2.0 * gloom * own, 1.75 * gloom * own, 0, sin, cos, 0.2);
+        if (lit && side > 0 && own) lamps.flash(car.pos.x + sin * car.halfL, y + 0.95, car.pos.z + cos * car.halfL, 34 * high, 2.1 * gloom * own * high, 2.0 * gloom * own * high, 1.75 * gloom * own * high, 0, sin, cos, 0.2);
         lamps.flash(x, y + 0.68, z, 0, 3.4 * gloom, 3.25 * gloom, 2.9 * gloom, 0.36, sin, cos, 0.2);
         const bx = car.pos.x - sin * car.halfL + cos * car.halfW * 0.74 * side, bz = car.pos.z - cos * car.halfL - sin * car.halfW * 0.74 * side;
         const stop = car.braking ? 2.6 : 1;
@@ -428,13 +359,49 @@ export class Look {
     }
   }
 
-  render(dt) {
-    const { renderer, scene, camera } = this.game;
-    if (!this.ultra) { renderer.render(scene, camera); return; }
-    this.grade.uniforms.time.value = (this.grade.uniforms.time.value + dt) % 10;
-    this.grade.uniforms.mood.value.fromArray(AIR, 56);
-    this.mirrors.update();
-    this.game.extra?.reflect();
-    this.composer.render(dt);
+  // the things that go their own way, for the picture to add up what is the same on them
+  #movers() {
+    const { fleet, player, crowd, camera } = this.game, eye = camera.position;
+    for (const car of fleet.cars) {
+      if (car.type === 'parked' && car !== player.car) continue;
+      if (car.pos.distanceToSquared(eye) > 150 * 150) continue;
+      (car.userData ||= {}).own = car === player.car;
+      size3[0] = car.halfW + 0.12; size3[1] = 0.84; size3[2] = car.halfL + 0.12;
+      CAR[1] = 0.85;
+      follow(car, where.makeRotationY(car.yaw).setPosition(car.pos), CAR, size3);
+    }
+    const man = (o, pos, yaw) => { if (pos.distanceToSquared(eye) < 60 * 60) follow(o, where.makeRotationY(yaw).setPosition(pos), MAN, MANS); };
+    if (!player.car) man(player, player.pos, player.yaw || 0);
+    for (const ped of crowd.peds) if (!ped.ragdoll) man(ped, ped.pos, ped.person?.root.rotation.y || 0);
+  }
+
+  // the cars and the people nearest to the eye: hardly any light gets under them
+  #stands() {
+    const { fleet, player, crowd, camera } = this.game, eye = camera.position, { shCars, shFeet } = SHARED, near = [], feet = [];
+    if (!this.inside) for (const car of fleet.cars) { const d = car.pos.distanceToSquared(eye); if (d < 2500 && !(car.airborne > 0.3)) near.push([d, car]); }
+    for (const ped of crowd.peds) { const d = ped.pos.distanceToSquared(eye); if (d < 900 && !ped.ragdoll) feet.push([d, ped.pos]); }
+    if (!player.car) feet.push([0, player.pos]);
+    near.sort((a, b) => a[0] - b[0]); feet.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < 8; i++) {
+      const car = near[i]?.[1], at = i * 8;
+      shCars.value[at] = car ? car.pos.x : 1e6;
+      if (!car) continue;
+      shCars.value[at + 1] = car.pos.z; shCars.value[at + 2] = Math.sin(car.yaw); shCars.value[at + 3] = Math.cos(car.yaw);
+      shCars.value[at + 4] = car.halfW; shCars.value[at + 5] = car.halfL; shCars.value[at + 6] = car.pos.y;
+    }
+    for (let i = 0; i < 10; i++) { const p = feet[i]?.[1], at = i * 3; shFeet.value[at] = p ? p.x : 1e6; if (p) { shFeet.value[at + 1] = p.y; shFeet.value[at + 2] = p.z; } }
+  }
+
+  render() {
+    const { scene, camera } = this.game;
+    if (!this.dots) this.resize();
+    if (this.ultra) {
+      this.mirrors.update();
+      this.game.extra?.reflect();
+    }
+    SHARED.shTurn.value = (this.picture.turn + 1) % 64;
+    this.#movers();
+    this.#stands();
+    this.picture.draw(scene, camera, this.ultra ? (drawn, depth) => this.beams.lay(drawn, depth) : null);
   }
 }

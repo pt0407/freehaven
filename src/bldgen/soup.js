@@ -154,15 +154,19 @@ export class Panes {
     this.pos = []; this.nor = []; this.uv = []; this.pane = []; this.kind = [];
   }
 
-  // `sill` is the pane's height over that room's floor, `tall` the room's height
-  add(f, u0, u1, y0, y1, d, sill, tall, seed, use) {
-    const w = u1 - u0, h = y1 - y0;
+  // `sill` is the pane's height over that room's floor, `tall` the room's height.
+  // `room`, where the building knows: which picture (glimpse/list.js), and where
+  // along the wall that room begins and ends, so several panes look into one
+  add(f, u0, u1, y0, y1, d, sill, tall, seed, use, room = null) {
+    const w = u1 - u0, h = y1 - y0, wide = room ? Math.max(0, Math.min(63, Math.round((room.u1 - room.u0 - 1.5) / 0.14))) : 0;
+    const where = room ? Math.max(0, Math.min(127, Math.round((u0 - room.u0) / (1.5 + wide * 0.14) * 127))) : 0;
+    const x_ = (Math.floor(seed) % 997 + 997) % 997 + 1024 * wide, y_ = use + 8 * ((room ? room.layer : 63) + 64 * where);
     for (const [u, y, x, up] of [[u0, y0, 0, 0], [u1, y0, w, 0], [u1, y1, w, h], [u0, y1, 0, h]]) {
       this.pos.push(...at(f, u, y, d));
       this.nor.push(Math.round(f.nx * 127), 0, Math.round(f.nz * 127), 0);
       this.uv.push(fixed(x, PANE), fixed(up, PANE));
       this.pane.push(fixed(w, PANE), fixed(h, PANE), fixed(sill, PANE), fixed(tall, PANE));
-      this.kind.push(seed % 997, use);
+      this.kind.push(x_, y_);
     }
   }
 

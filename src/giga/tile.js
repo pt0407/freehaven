@@ -2,8 +2,8 @@
 // towers. Runs in the map workers and hands back the same shape of thing as a
 // square read from the survey (state-worker.js).
 import { clip } from './clip.js';
-import { Land, step, mix, clamp, noise, chance, ground, woods, warmth, Lines, lie } from './land.js';
-import { crop, DRAINED, ORCHARD, TILLED, TILTH } from './crops.js';
+import { Land, step, mix, clamp, noise, chance, ground, woods, warmth, Lines, lie, tropic } from './land.js';
+import { crop, drained, ORCHARD, TILLED, TILTH } from './crops.js';
 import { Towns } from './towns.js';
 import { Library } from '../homes/library.js';
 import { Soup, block, boxed } from '../bldgen/stand.js';
@@ -15,15 +15,17 @@ import { raise } from './viaduct.js';
 import { outside } from './sights.js';
 import { paint, planted } from '../sights/plan.js';
 
+// how far a spot is from the drive that leads up to a landmark
+const drive = (s, x, z) => { const c = Math.cos(s.turn), n = Math.sin(s.turn), u = (x - s.x) * c + (z - s.z) * n, v = (z - s.z) * c - (x - s.x) * n; return Math.hypot(u, Math.max(0, s.d / 2 - v, v - s.d / 2 - s.drive)); };
 const LOT = 9;             // numbers to a lot (towns.js)
 const GRID = 129, PIECES = 6, CELLS = 8, PIXELS = 256, FAR_PIXELS = 256;
 let land = null, towns = null, decks = null, waiting = null, REAL = new Set(), LINKS = [], SIZE = 1, SIGHTS = [];
 
 export const ready = () => (waiting ||= (async () => {
-  const [sheet, up, giga, recipes, real, links, exits, sights] = await Promise.all([...['/freehaven/giga/land.bin', '/freehaven/giga/decks.bin'].map((u) => fetch(u).then((r) => r.arrayBuffer())), ...['/freehaven/giga/giga.json', '/freehaven/recipes/buildings.json', '/freehaven/giga/real.json', '/freehaven/giga/links.json', '/freehaven/giga/exits.json', '/freehaven/giga/sights.json'].map((u) => fetch(u).then((r) => r.json()))]);
+  const [sheet, up, giga, recipes, real, links, exits, sights, spans] = await Promise.all([...['/freehaven/giga/land.bin', '/freehaven/giga/decks.bin'].map((u) => fetch(u).then((r) => r.arrayBuffer())), ...['/freehaven/giga/giga.json', '/freehaven/recipes/buildings.json', '/freehaven/giga/real.json', '/freehaven/giga/links.json', '/freehaven/giga/exits.json', '/freehaven/giga/sights.json', '/freehaven/giga/spans.json'].map((u) => fetch(u).then((r) => r.json()))]);
   giga.roads.push(...links);
   LINKS = links.map(([, , f]) => Array.from({ length: f.length / 2 }, (_, i) => [f[i * 2], f[i * 2 + 1]]));
-  SIGHTS = sights; land = new Land(new Int16Array(sheet), giga).level(sights); decks = new Decks(new Int32Array(up));
+  SIGHTS = sights; land = new Land(new Int16Array(sheet), giga).level(sights); decks = new Decks(new Int32Array(up), spans);
   REAL = new Set(real.map((k) => k.join()));
   SIZE = 2048 * 2.4;
   towns = new Towns(giga, land, new Library(recipes), (x, z) => REAL.has(`${Math.floor(x / SIZE)},${Math.floor(z / SIZE)}`), exits, sights);
@@ -84,7 +86,10 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   const grid = GRID, half = size / 2, gap = size / (grid - 1), x0 = ix * size + fx, z0 = iz * size + fz, ox = x0 + half, oz = z0 + half;
   const heights = new Float32Array(grid * grid), spots = new Array(grid * grid), roads = graded(towns.highways(x0, z0, x0 + size, z0 + size, 380));
   const near = new Lines(200);
-  for (const { pts, y, road } of roads) for (let i = 1; i < pts.length; i++) near.add(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], 190, { y0: y[i - 1], y1: y[i], half: road.width / 2 + 9 });
+  // a road on columns needs no bank through the water
+  const drowned = ([x, z]) => land.at(x, z, {}).water != null, afloat = (r, p, q) => { const up = r.deck && upAt(r.deck, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); return up && up.up > 0.6 && (drowned(p) || drowned(q) || drowned([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])); };
+  for (const r of roads) r.deck = decks.line(r);
+  for (const r of roads) for (let i = 1, { pts, y, road } = r; i < pts.length; i++) if (!afloat(r, pts[i - 1], pts[i])) near.add(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], 190, { y0: y[i - 1], y1: y[i], half: road.width / 2 + 9 });
   const over = towns.junctions.near(x0, z0, x0 + size, z0 + size, 700).filter((j) => j.over), drops = towns.junctions.near(x0, z0, x0 + size, z0 + size, 700, towns.junctions.low);
   for (const j of over) for (const r of ramps(j)) for (let i = 1, n = r.pts.length - 1; i <= n; i++) near.add(...r.pts[i - 1], ...r.pts[i], 190, { y0: mix(r.y0, r.y1, (i - 1) / n), y1: mix(r.y0, r.y1, i / n), half: RAMP / 2 + 7 });
   let wet = false;
@@ -114,7 +119,7 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   const lines = [], put = (pts, width, name, walk, main) => { if (pts.length > 1) lines.push([1, +width.toFixed(1), 0, name.toUpperCase(), pts.flatMap(([x, z]) => [x - fx, z - fz]), walk, main]); };
   // the lesser road is left out where it is a bridge or the way up to one
   const beyond = (pts, road) => { const own = over.filter((j) => j.small === road.id); if (!own.length) return [pts]; const runs = [[]]; for (const p of pts) { if (own.some((j) => Math.hypot(p[0] - j.x, p[1] - j.z) < RUN + 8)) { if (runs.at(-1).length) runs.push([]); } else runs.at(-1).push(p); } return runs.filter((r) => r.length > 1); };
-  const raised = new Map(roads.map((r) => [r, decks.line(r)])), high = [];
+  const raised = new Map(roads.map((r) => [r, r.deck])), high = [];
   const down = (r) => { const line = raised.get(r); if (!line) return beyond(r.pts, r.road); const runs = [[]], up = []; line.forEach((p, k) => { const v = [p.x, p.z], next = line[k + 1]; if (p.y == null) { runs.at(-1).push(v); return; } if (k && line[k - 1].y == null) { runs.at(-1).push(v); up.push([]); } else if (!k) up.push([]); up.at(-1).push(v); if (next && next.y == null) { runs.push([v]); } }); high.push(...up.filter((l) => l.length > 1)); return runs.filter((l) => l.length > 1); };
   for (const r of roads) for (const part of down(r)) for (const run of clip(part, x0, z0, size)) put(run, r.road.width, r.road.name, 0, 1);
   let streets = towns.streets(x0, z0, x0 + size, z0 + size);
@@ -130,8 +135,11 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
     return true;
   });
   // the grounds of whatever this city is known by
-  const sights = SIGHTS.filter((s) => outside(s, ox, oz) < half * 1.5);
-  for (const s of sights) for (const [x, z, size_] of planted(s)) if (x >= x0 && x < x0 + size && z >= z0 && z < z0 + size) built.trees.push(x, z, size_);
+  const sights = SIGHTS.filter((s) => outside(s, ox, oz) < half * 1.5 + (s.drive || 0));
+  // nobody lives on the ground of a landmark out in the country, or under a pier
+  const free = SIGHTS.filter((s) => s.wild && outside(s, ox, oz) < half * 1.5 + 60);
+  if (free.length) { const { lots } = built; let n = 0; for (let i = 0; i < lots.length; i += LOT) if (!free.some((s) => outside(s, lots[i], lots[i + 1]) < (s.sea ? 9 : 18) || (s.drive && drive(s, lots[i], lots[i + 1]) < 16))) { if (n !== i) for (let k = 0; k < LOT; k++) lots[n + k] = lots[i + k]; n += LOT; } lots.length = n; const t = built.trees; n = 0; for (let i = 0; i < t.length; i += 3) if (!free.some((s) => outside(s, t[i], t[i + 1]) < 3 || (s.drive && drive(s, t[i], t[i + 1]) < 6))) { t[n] = t[i]; t[n + 1] = t[i + 1]; t[n + 2] = t[i + 2]; n += 3; } t.length = n; }
+  for (const s of sights) if (!s.sea) for (const [x, z, size_] of planted(s)) if (x >= x0 && x < x0 + size && z >= z0 && z < z0 + size) built.trees.push(x, z, size_);
   const paths = net({ towns, roads, streets, over, drops, decks, x0, z0, size, fx, fz });
   const viaducts = raise({ roads, drops, towns, decks, streets, ground: (x, z) => (x >= x0 && x <= x0 + size && z >= z0 && z <= z0 + size ? sample(x - ox, z - oz) : lay(x, z, land.at(x, z, {}))), x0, z0, size, fx, fz });
 
@@ -139,8 +147,8 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   const { lots: L, trees: T } = built;
   for (let i = 0; i < L.length; i += LOT) { const x = L[i] - ox, z = L[i + 1] - oz; const m = towns.library.list[L[i + 3]], c = Math.cos(L[i + 2]) , s = Math.sin(L[i + 2]), hw = m.wide / 2, hd = m.d / 2; let y = -1e9; for (const [a, b] of [[0, 0], [-hw, hd], [hw, hd], [-hw, -hd], [hw, -hd], [0, hd + 3]]) y = Math.max(y, sample(x + a * c + b * s, z - a * s + b * c)); lots[cellOf(x, z)].push(x, z, y - 0.04, L[i + 2], L[i + 3], L[i + 4], L[i + 5], L[i + 6], L[i + 7], L[i + 8]); }
   // a square on the state line is Georgia's if any of it is: Columbus and St. Marys stand on the river that makes it
-  const [hx, hz] = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1.9], [0, 1.9], [-1.9, 0], [1.9, 0], [-1.9, -1.9], [1.9, -1.9], [-1.9, 1.9], [1.9, 1.9]].map(([a, b]) => [ox + a * size / 4, oz + b * size / 4]).find(([x, z]) => land.state(x, z) === towns.deep) || [ox, oz];
-  const middle = land.at(hx, hz, {}), region = towns.region(land.state(hx, hz), hx, hz), south = ['georgia', 'lowcountry', 'highland'].includes(region) ? { region, low: middle.y < 135 } : null;
+  const [hx, hz] = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1.9], [0, 1.9], [-1.9, 0], [1.9, 0], [-1.9, -1.9], [1.9, -1.9], [-1.9, 1.9], [1.9, 1.9]].map(([a, b]) => [ox + a * size / 4, oz + b * size / 4]).reduce((best, [x, z]) => { const s = land.state(x, z), of = s === towns.deep ? 2 : s === towns.sunny ? 1 : 0; return of > best[2] ? [x, z, of] : best; }, [ox, oz, 0]);
+  const middle = land.at(hx, hz, {}), region = towns.region(land.state(hx, hz), hx, hz), south = ['georgia', 'lowcountry', 'highland'].includes(region) ? { region, low: middle.y < 135, clay: region !== 'lowcountry' } : ['florida', 'northflorida', 'keys'].includes(region) ? { region, low: 'FL' } : null;
   if (south) orchards(T, roads, land, x0, z0, size, south.low);
   const trees = new Float32Array(T.length / 3 * 4);
   for (let i = 0, n = 0; i < T.length; i += 3) { const x = T[i] - ox, z = T[i + 1] - oz; trees[n++] = x; trees[n++] = z; trees[n++] = sample(x, z); trees[n++] = T[i + 2]; }
@@ -157,11 +165,13 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   const px = PIXELS, image = new Uint8ClampedArray(px * px * 4), col = [], a = {}, woodsAt = new Uint8Array(px * px);
   for (let j = 0; j < px; j++) for (let i = 0; i < px; i++) {
     const c = (i + 0.5) / px * (grid - 1), r = (j + 0.5) / px * (grid - 1), m = Math.floor(c), n = Math.floor(r), u = c - m, v = r - n, k = n * grid + m, p = spots[k], q = spots[k + 1], s = spots[k + grid], t = spots[k + grid + 1];
-    for (const f of ['y', 'wet', 'amp', 'sea', 'flat', 'marsh', 'bare', 'bog']) a[f] = (p[f] * (1 - u) + q[f] * u) * (1 - v) + (s[f] * (1 - u) + t[f] * u) * v;
+    for (const f of ['y', 'wet', 'amp', 'sea', 'flat', 'marsh', 'bare', 'bog', 'grove', 'wood']) a[f] = (p[f] * (1 - u) + q[f] * u) * (1 - v) + (s[f] * (1 - u) + t[f] * u) * v;
     a.water = null;
     const x = x0 + (i + 0.5) / px * size, z = z0 + (j + 0.5) / px * size, steep = Math.hypot(q.y - p.y, s.y - p.y) / gap;
     ground(x, z, a, steep, col);
-    const w = woods(x, z, a, steep), o = (j * px + i) * 4;
+    // cypress stand in a swamp, but nothing grows in a lake
+    const level = Math.max(p.water ?? -1e9, q.water ?? -1e9, s.water ?? -1e9, t.water ?? -1e9);
+    const w = a.y < level + 0.35 && a.bog < 0.2 && a.grove < 0.3 ? 0 : woods(x, z, a, steep), o = (j * px + i) * 4;
     woodsAt[j * px + i] = w * 255;
     const dark = step(0.3, 0.8, w) * 0.8, leaf = 0.86 + 0.28 * chance(i, j, ix * 7 + iz);
     image[o] = mix(col[0], 54 * leaf, dark); image[o + 1] = mix(col[1], 68 * leaf, dark); image[o + 2] = mix(col[2], 38 * leaf, dark); image[o + 3] = 255;
@@ -173,7 +183,7 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   const k = 1024 / size;
   g.setTransform(k, 0, 0, k, -x0 * k, -z0 * k);
   // the middle of a city is paved from wall to wall
-  for (const p of towns.near(ox, oz, half * 1.5)) if (p.city) { const wash = g.createRadialGradient(p.x, p.z, p.core * 0.75, p.x, p.z, p.core * 2.6); wash.addColorStop(0, 'rgba(138,135,128,.94)'); wash.addColorStop(0.45, 'rgba(136,133,124,.6)'); wash.addColorStop(1, 'rgba(130,130,112,0)'); g.fillStyle = wash; g.beginPath(); g.arc(p.x, p.z, p.core * 2.6, 0, 7); g.fill(); }
+  for (const p of towns.near(ox, oz, half * 1.5)) if (p.city) { const wash = g.createRadialGradient(p.x, p.z, p.core * 0.75, p.x, p.z, p.core * 2.6); wash.addColorStop(0, 'rgba(138,135,128,.94)'); wash.addColorStop(0.45, 'rgba(136,133,124,.6)'); wash.addColorStop(1, 'rgba(130,130,112,0)'); g.fillStyle = wash; g.beginPath(); for (const ring of towns.paved(p, x0, z0, x0 + size, z0 + size, p.core * 2.8)) { ring.forEach((c, i) => (i ? g.lineTo(c.x, c.z) : g.moveTo(c.x, c.z))); g.closePath(); } g.fill(); }
   // fields along the country roads, and what is on them: pasture, hay, wheat, corn
   const here = middle, heat = warmth(oz, here.y), fields = [], tilled = south ? (here.amp < 200 ? TILLED : here.amp < 420 ? 0 : -0.4) : here.wet <= 0.2 ? -9 : here.amp < 160 ? 0.25 : here.amp < 420 ? -0.05 : -0.4;
   for (const { road, pts } of roads) if (road.kind) for (let i = 1; i < pts.length; i++) {
@@ -181,7 +191,7 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
     for (const side of [1, -1]) {
       const sort = noise((ax + bx) / 1240, (az + bz) / 1240, 41 + side); if (sort >= tilled) continue;
       const q = { x: ax, z: az, l, side, half: road.width / 2, turn: Math.atan2(bz - az, bx - ax) }; fields.push(q);
-      if (south) { if (land.at((ax + bx) / 2, (az + bz) / 2, {}).y < DRAINED) continue; const kind = crop((ax + bx) / 2, (az + bz) / 2, side, sort, south.low), [ink, deep] = TILTH[kind] || []; if (ink) { g.save(); g.translate(q.x, q.z); g.rotate(q.turn); g.fillStyle = ink; g.fillRect(-0.5, side > 0 ? q.half + 8 : -q.half - 8 - deep, l + 1, deep); g.restore(); } continue; }
+      if (south) { if (land.at((ax + bx) / 2, (az + bz) / 2, {}).y < drained(south.low)) continue; const kind = crop((ax + bx) / 2, (az + bz) / 2, side, sort, south.low), [ink, deep] = TILTH[kind] || []; if (ink) { g.save(); g.translate(q.x, q.z); g.rotate(q.turn); g.fillStyle = ink; g.fillRect(-0.5, side > 0 ? q.half + 8 : -q.half - 8 - deep, l + 1, deep); g.restore(); } continue; }
       if (sort > 0.05) continue;
       const ink = sort > -0.22 ? 'rgba(158,146,88,.75)' : heat < 0.8 && sort < -0.42 && here.wet > 0.35 ? 'rgba(92,84,52,.9)' : 'rgba(172,148,88,.9)', deep = sort > -0.22 ? 52 : 23;
       g.save(); g.translate(q.x, q.z); g.rotate(q.turn); g.fillStyle = ink; g.fillRect(-0.5, side > 0 ? q.half + 10 : -q.half - 10 - deep, l + 1, deep); g.restore();
@@ -198,13 +208,13 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
     g.restore();
   }
   for (const t of built.towers) { g.beginPath(); t.ring.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); g.fillStyle = '#6d6a66'; g.fill(); }
-  for (const s of sights) paint(g, s);
+  for (const s of sights) if (!s.sea) paint(g, s);
   g.lineCap = 'butt'; g.lineJoin = 'round';
   // bare earth under a viaduct, where no rain falls
   for (const [wide, colour] of [[38, 'rgba(118,112,99,.8)'], [30, 'rgba(104,99,90,.9)']]) { g.lineWidth = wide; g.strokeStyle = colour; for (const l of high) { g.beginPath(); l.forEach(([x, z], i) => (i ? g.lineTo(x, z) : g.moveTo(x, z))); g.stroke(); } }
   g.lineCap = 'round';
   // red clay shows along the edge of a country road
-  if (south && south.region !== 'lowcountry') for (const [grow, colour] of [[9, 'rgba(168,104,68,.35)'], [4.5, 'rgba(162,92,58,.6)']]) for (const [, width, , , flat, walk] of lines) { if (walk || width > 14) continue; g.beginPath(); for (let i = 0; i < flat.length; i += 2) (i ? g.lineTo(flat[i] + fx, flat[i + 1] + fz) : g.moveTo(flat[i] + fx, flat[i + 1] + fz)); g.lineWidth = width + grow; g.strokeStyle = colour; g.stroke(); }
+  if (south?.clay) for (const [grow, colour] of [[9, 'rgba(168,104,68,.35)'], [4.5, 'rgba(162,92,58,.6)']]) for (const [, width, , , flat, walk] of lines) { if (walk || width > 14) continue; g.beginPath(); for (let i = 0; i < flat.length; i += 2) (i ? g.lineTo(flat[i] + fx, flat[i + 1] + fz) : g.moveTo(flat[i] + fx, flat[i + 1] + fz)); g.lineWidth = width + grow; g.strokeStyle = colour; g.stroke(); }
   for (const [grow, colour] of [[1, '#8f8d86'], [0, '#46484c']]) for (const [, width, , , flat, walk] of lines) {
     if (grow && !walk) continue;
     g.beginPath();
@@ -215,9 +225,12 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   const picture = g.getImageData(0, 0, 1024, 1024).data;
 
   // what grows here: conifers in the cold, palms where it never freezes
-  const mid = land.at(ox, oz, {}), warm = warmth(oz, mid.y), climate = { warm, damp: mid.wet, spruce: clamp(step(0.62, 0.35, warm) * 0.9 + 0.05, 0, 0.95), birch: step(0.6, 0.3, warm) * 0.3, pine: clamp(step(0.5, 0.2, warm) * 0.9 + step(200, 900, mid.amp) * 0.5, 0.04, 1), palm: step(0.76, 0.86, warm) * 0.75, wild: step(0.8, 0.9, warm) * step(0.5, 0.2, mid.sea) * 0.3 + 0.02 };
+  const mid = land.at(ox, oz, {}), warm = warmth(oz, mid.y), climate = { warm, home: towns.states[land.state(hx, hz)]?.id, damp: mid.wet, spruce: clamp(step(0.62, 0.35, warm) * 0.9 + 0.05, 0, 0.95), birch: step(0.6, 0.3, warm) * 0.3, pine: clamp(step(0.5, 0.2, warm) * 0.9 + step(200, 900, mid.amp) * 0.5, 0.04, 1), palm: step(0.76, 0.86, warm) * 0.75, wild: step(0.8, 0.9, warm) * step(0.5, 0.2, mid.sea) * 0.3 + 0.02 };
   // Georgia: loblolly over red clay, live oaks by the sea, cypress where it is under water
-  if (south) {
+  if (south?.low === 'FL') {
+    const kz = oz / 1000, by = mid.sea < 14 || (land.isles || []).some((i) => i.sort && Math.hypot((i.a[0] + i.b[0]) / 2 - ox / 1000, (i.a[1] + i.b[1]) / 2 - kz) < 12), bog = land.swamps.some(([px, pz, r]) => Math.hypot(ox / 1000 - px, kz - pz) < r * 1.1) || spots.some((s) => s.grove > 0.3 && s.y > 1.1), hot = step(1040, 1200, kz);
+    climate.south = south; climate.mix = FLORA(south.region, hot, by, bog); climate.mix.tide = kz > 1058;
+  } else if (south) {
     const shore = step(75, 30, mid.sea), bog = land.swamps.some(([px, pz, r]) => Math.hypot(ox / 1000 - px, (oz / 1000 - pz) / 1.3) < r * 1.05), { region: at } = south;
     climate.south = { ...south, lob: at === 'highland' ? 0.12 : bog ? 0.3 : 0.52 - 0.12 * shore, live: 0.02 + 0.2 * shore + (south.low ? 0.03 : 0), cyp: bog ? 0.42 : south.low ? 0.03 : 0, own: at === 'highland' ? 0 : 0.12 + 0.6 * shore, ownlob: 0.14 };
     climate.pine = at === 'highland' ? 0.18 : 0.02; climate.spruce = 0.3; climate.birch = 0.04; climate.palm = at === 'lowcountry' ? 0.12 * step(50, 20, mid.sea) : 0; climate.wild = at === 'lowcountry' ? 0.05 * step(40, 12, mid.sea) : 0;
@@ -233,10 +246,10 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
   for (let i = 0; i < L.length; i += LOT) if (L[i + 8] > 5) { const r = L[i + 8] === 7 ? 46 : 34, wash = h.createRadialGradient(L[i], L[i + 1], r * 0.72, L[i], L[i + 1], r); wash.addColorStop(0, '#000'); wash.addColorStop(1, 'rgba(0,0,0,0)'); h.fillStyle = wash; h.beginPath(); h.arc(L[i], L[i + 1], r, 0, 7); h.fill(); }
   h.fillStyle = '#000';
   // no wild woods in the middle of a city: what grows there was planted
-  for (const p of towns.near(x0 + size / 2, z0 + size / 2, size)) if (p.city) { h.beginPath(); h.arc(p.x, p.z, p.core * 1.1, 0, 7); h.fill(); }
+  for (const p of towns.near(x0 + size / 2, z0 + size / 2, size)) if (p.city) { h.beginPath(); for (const ring of towns.paved(p, x0, z0, x0 + size, z0 + size, p.core * 1.1)) { ring.forEach((c, i) => (i ? h.lineTo(c.x, c.z) : h.moveTo(c.x, c.z))); h.closePath(); } h.fill(); }
   h.beginPath(); for (const t of built.towers) { t.ring.forEach(([x, z], i) => (i ? h.lineTo(x, z) : h.moveTo(x, z))); h.closePath(); } h.fill(); h.strokeStyle = '#000'; h.lineWidth = 14; h.stroke();
   for (const q of built.greens) { h.save(); h.translate(q.x, q.z); h.rotate(q.yaw); h.fillRect(-q.w / 2 - 6, -q.h / 2 - 6, q.w + 12, q.h + 12); h.restore(); }
-  for (const s of sights) { h.save(); h.translate(s.x, s.z); h.rotate(s.turn); h.fillRect(-s.w / 2 - 16, -s.d / 2 - 16, s.w + 32, s.d + 32); h.restore(); }
+  for (const s of sights) { h.save(); h.translate(s.x, s.z); h.rotate(s.turn); h.fillRect(-s.w / 2 - 16, -s.d / 2 - 16, s.w + 32, s.d + 32); if (s.drive) h.fillRect(-7, s.d / 2, 14, s.drive); h.restore(); }
   for (const q of fields) { h.save(); h.translate(q.x, q.z); h.rotate(q.turn); h.fillRect(-1, q.side > 0 ? q.half + 4 : -q.half - 66, q.l + 2, 62); h.restore(); }
   // an interchange is mown: grass between the ramps, and nothing against the walls
   h.strokeStyle = '#000'; h.lineJoin = 'round'; h.lineWidth = 62; for (const l of high) { h.beginPath(); l.forEach(([x, z], i) => (i ? h.lineTo(x, z) : h.moveTo(x, z))); h.stroke(); }
@@ -253,13 +266,22 @@ function near({ level, ix, iz, size, fx = 0, fz = 0, beside }) {
     pond: wet ? pond(grid, size, spots, heights) : null };
 }
 
+// what grows in Florida, as woods.js numbers it: on its own, and round a house
+function FLORA(region, hot, by, bog) {
+  const OAK = 3, MAPLE = 0, PALM = 2, LIVE = 6, PINE = 7, CYPRESS = 8, SABAL = 9, ROYAL = 10, COCO = 11, CITRUS = 13;
+  if (region === 'keys') return { wild: [[MAPLE, 0.36], [SABAL, 0.24], [COCO, 0.2], [PALM, 0.2]], own: [[COCO, 0.44], [SABAL, 0.15], [ROYAL, 0.13], [PALM, 0.14], [MAPLE, 0.14]] };
+  const wild = bog ? [[CYPRESS, 0.5], [SABAL, 0.22], [LIVE, 0.16], [PINE, 0.12]] : [[PINE, 0.54 - 0.2 * hot], [LIVE, 0.18], [SABAL, 0.13 + 0.2 * hot], [CYPRESS, 0.06], [OAK, 0.09 - 0.05 * hot], [PALM, 0.05 * hot]];
+  const own = region === 'northflorida' ? [[LIVE, 0.4], [SABAL, 0.22], [PINE, 0.15], [OAK, 0.13], [MAPLE, 0.1]] : [[SABAL, 0.24], [ROYAL, 0.1 + 0.1 * hot], [COCO, by ? 0.26 * hot : 0.05 * hot], [PALM, 0.12], [CITRUS, 0.08], [LIVE, 0.2], [MAPLE, 0.08], [SABAL, 1]];
+  return { wild, own };
+}
+
 // pecans and peaches stand in rows behind the fence of a country road
 function orchards(trees, roads, land, x0, z0, size, low) {
   for (const { road, pts } of roads) if (road.kind) for (let i = 1; i < pts.length; i++) {
     const [ax, az] = pts[i - 1], [bx, bz] = pts[i], l = Math.hypot(bx - ax, bz - az) || 1, tx = (bx - ax) / l, tz = (bz - az) / l;
     for (const side of [1, -1]) {
       const sort = noise((ax + bx) / 1240, (az + bz) / 1240, 41 + side); if (sort >= TILLED) continue;
-      const o = ORCHARD[crop((ax + bx) / 2, (az + bz) / 2, side, sort, low)]; if (!o || land.at((ax + bx) / 2, (az + bz) / 2, {}).y < DRAINED) continue;
+      const o = ORCHARD[crop((ax + bx) / 2, (az + bz) / 2, side, sort, low)]; if (!o || land.at((ax + bx) / 2, (az + bz) / 2, {}).y < drained(low)) continue;
       const [gap, tall, kind] = o, n = Math.max(1, Math.round(l / gap));
       for (let off = road.width / 2 + 14; off < road.width / 2 + 62; off += gap) for (let k = 0; k < n; k++) { const s = (k + 0.5) / n * l, x = ax + tx * s - tz * off * side, z = az + tz * s + tx * off * side; if (x < x0 || z < z0 || x >= x0 + size || z >= z0 + size) continue; trees.push(x, z, (kind + 1) * 10 + tall / 8.5); }
     }
@@ -295,7 +317,7 @@ async function farther(data, survey) {
     const x = x0 + (i + 0.5) / px * size, z = z0 + (j + 0.5) / px * size, c = (i + 0.5) / px * (grid - 1), r = (j + 0.5) / px * (grid - 1), o = (j * px + i) * 4;
     land.at(x, z, a);
     const steep = Math.abs(heights[Math.floor(r) * grid + Math.floor(c)] - heights[Math.floor(r) * grid + Math.floor(c) + 1]) / gap * 1.8;
-    if (a.water != null) { image.set([34, 62, 82, 255], o); continue; }
+    if (a.water != null) { const t = a.water < 1 ? tropic(x, z) : 0, d = clamp((a.water - a.y) / 10, 0, 1); image[o] = mix(34, mix(104, 22, d), t); image[o + 1] = mix(62, mix(176, 78, d), t); image[o + 2] = mix(82, mix(166, 108, d), t); image[o + 3] = 255; continue; }
     ground(x, z, a, steep, col);
     const dark = step(0.3, 0.8, woods(x, z, a, steep)) * 0.8;
     image[o] = mix(col[0], 54, dark); image[o + 1] = mix(col[1], 68, dark); image[o + 2] = mix(col[2], 38, dark); image[o + 3] = 255;

@@ -9,4 +9,6 @@ import work from './work.js';
 import nyc from './nyc.js';
 import south from './south.js';
 import city from './city.js';
-export const KINDS = { ...garden, ...yard, ...street, ...farm, ...paved, ...home, ...shop, ...work, ...nyc, ...south, ...city };
+import hall from './public.js';
+import items from './items.js';
+export const KINDS = { ...garden, ...yard, ...street, ...farm, ...paved, ...home, ...shop, ...work, ...nyc, ...south, ...city, ...hall, ...items };

@@ -9,7 +9,7 @@ const NOTHING = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1
 NOTHING.needsUpdate = true;
 
 // floor, the colour it is brought to, wall, tiles up the wall to this height, fittings, windows
-const LOOKS = {
+export const LOOKS = {
   home: { floor: ['herringbone_parquet', 'wood_floor', 'laminate_floor_02'], fit: 'dome', far: true },
   grocery: { floor: ['terrazzo_tiles'], paint: 0xb9b2a6, fit: 'troffer', tile: 1.5 },
   diner: { floor: 'checks', fit: 'pendant', tile: 1.1, tint: 0xdfe9e2 },

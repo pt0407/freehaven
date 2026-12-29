@@ -237,13 +237,13 @@ export class Jobs {
     let hit = 0.6, shot = 1.4 + Math.random(), dodge = 0, way = 1;
     const aim = new THREE.Vector3();
     return (t, dt) => {
-      const player = this.game.player;
-      const at = player.at;
+      const player = this.game.player, prey = t.prey?.fighting ? t.prey : null;
+      const at = prey ? prey.pos : player.at, over = prey ? false : player.dead;
       const d = Math.hypot(at.x - t.pos.x, at.z - t.pos.z);
       hit -= dt;
       shot -= dt;
       t.after = null;
-      if (armed && d > 3 && d < 24 && !player.dead && this.game.police.sees(t.pos, at)) {
+      if (armed && d > 3 && d < 24 && !over && this.game.police.sees(t.pos, at)) {
         // a shot, then a few quick steps to one side
         dodge -= dt;
         if (dodge > 0) {
@@ -255,18 +255,19 @@ export class Jobs {
         t.after = (p) => this.game.guns.arm(p, aim);
         if (shot <= 0) {
           shot = 1.3 + Math.random() * 1.1;
-          this.game.enemyShot(t, d, 8);
+          this.game.enemyShot(t, d, 8, prey || player);
           if (Math.random() < 0.6) { dodge = 0.5 + Math.random() * 0.5; way = Math.random() < 0.5 ? -1 : 1; }
         }
         return;
       }
-      t.walkTo(at.x, at.z, d > 1.1 && !player.dead ? 3.6 : 0, dt, this.game.world);
-      if (d <= 1.4 && !player.car && !player.dead) {
+      t.walkTo(at.x, at.z, d > 1.1 && !over ? 3.6 : 0, dt, this.game.world);
+      if (d <= 1.4 && (prey || !player.car) && !over) {
         aim.set(at.x - t.pos.x, 0.1, at.z - t.pos.z).normalize();
         if (hit < 0.2) { const k = 1 - Math.max(0, hit) / 0.2; t.after = (p) => jab(p.person, p.yaw, k); }
         if (hit <= 0) {
           hit = 1.1 + Math.random() * 0.5;
-          player.hurt(7, { part: Math.random() < 0.3 ? 'head' : 'chest', kind: 'melee' });
+          if (prey) this.game.hurtPed(prey, 14, aim.clone().multiplyScalar(1.6), { weapon: { id: 'fists', kind: 'fists' }, bone: Math.random() < 0.4 ? 'Head' : 'Spine2', dir: aim }, false);
+          else player.hurt(7, { part: Math.random() < 0.3 ? 'head' : 'chest', kind: 'melee' });
           this.game.sound.sample(this.game.sound.thud, 0.6);
         }
       }

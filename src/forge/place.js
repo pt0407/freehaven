@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { dice, hash, word, PANEL } from './form.js';
 import { noise } from '../giga/land.js';
 import { RUN } from '../giga/junctions.js';
-import { crop, DRAINED } from '../giga/crops.js';
+import { crop, drained } from '../giga/crops.js';
 import { Shelf } from './shelf.js';
 import { TALL } from './pavement.js';
 
@@ -71,7 +71,7 @@ export class Places {
   addItems(key, items) {
     if (this.squares.has(key)) this.removeSquare(key);
     const plots = new Map(), tile = {}, { fx, fz } = this.game.state;
-    for (const t of items) { const ring = TALL.has(t.kind) ? 1 : 0, i = Math.floor(t.x / 24), j = Math.floor(t.z / 24), k = `${ring}|${i}|${j}`; let p = plots.get(k); if (!p) plots.set(k, p = { ring, x: (i + 0.5) * 24, z: (j + 0.5) * 24, work: this.#set, about: [], tile, base: 0, seed: hash(Math.round((i * 24 + fx) / 8) * 31 + Math.round((j * 24 + fz) / 8) + ring * 7919) }); p.about.push(t); }
+    for (const t of items) { const ring = t.far || TALL.has(t.kind) ? 1 : 0, i = Math.floor(t.x / 24), j = Math.floor(t.z / 24), k = `${ring}|${i}|${j}`; let p = plots.get(k); if (!p) plots.set(k, p = { ring, x: (i + 0.5) * 24, z: (j + 0.5) * 24, work: this.#set, about: [], tile, base: 0, seed: hash(Math.round((i * 24 + fx) / 8) * 31 + Math.round((j * 24 + fz) / 8) + ring * 7919) }); p.about.push(t); }
     for (const p of plots.values()) { const g = this.grid[p.ring], k = this.#key(p.x, p.z); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
     this.squares.set(key, [...plots.values()]);
     this.at.x = 1e9;
@@ -205,6 +205,7 @@ export class Places {
     const ground = y ?? state.height(x, z); if (ground == null || (y == null && state.water(x, z))) return null;
     // nothing taller than the room there is under an interstate: its top would stand in the road above
     const high = HIGH[kind]; if (high && this.game.viaducts?.over(x, z, ground + up, high * k + 1.6)) return null;
+    if (kind === 'flagpole' && !words) words = state.flag(x, z, this.seed(kind, 9) / 9);
     const n = seed ?? this.seed(kind, few), key = Shelf.key(kind, n, words);
     this.using.set(key, (this.using.get(key) || 0) + 1);
     const t = this.shelf.add(kind, n, x, ground + up - sink + (road && !flat ? boroughs.lift(x, z) : 0), z, yaw, { k, wide, words });
@@ -257,7 +258,7 @@ export class Places {
     // ---- which fence, hedge and planting this household has ----
     const fence = rural ? (own.chance(0.5) ? 'railfence' : null) : deep < 5 ? null : own.chance(poor ? 0.75 : 0.82) ? (sun || dry ? own.pick(['gardenwall', 'plankfence', 'plankfence', wealthy ? 'gardenwall' : 'chainlink']) : poor ? own.pick(['chainlink', 'chainlink', 'plankfence']) : own.pick(['plankfence', 'plankfence', 'picket', wealthy ? 'ironfence' : 'plankfence'])) : null;
     const edge = rural ? null : own.chance(wealthy ? 0.62 : 0.26) ? (wealthy ? (sun ? own.pick(['gardenwall', 'hedge', 'hedge']) : own.pick(['ironfence', 'hedge', 'gardenwall'])) : poor ? 'chainlink' : own.pick(['picket', 'hedge', 'picket', 'ironfence'])) : null;
-    const plants = south ? (south.region === 'lowcountry' ? ['palmetto', 'shrub', 'fern', 'flowerbed', 'shrub'] : ['shrub', 'shrub', 'fern', 'flowerbed', 'hedge']) : dry ? ['agave', 'shrub', 'boulder', 'tallgrass'] : sun ? ['shrub', 'palmetto', 'fern', 'agave', 'shrub'] : cold ? ['shrub', 'fern', 'shrub', 'tallgrass'] : ['shrub', 'shrub', 'fern', 'tallgrass'];
+    const plants = south ? (south.low === 'FL' ? ['palmetto', 'shrub', 'agave', 'flowerbed', 'palmetto', 'fern'] : south.region === 'lowcountry' ? ['palmetto', 'shrub', 'fern', 'flowerbed', 'shrub'] : ['shrub', 'shrub', 'fern', 'flowerbed', 'hedge']) : dry ? ['agave', 'shrub', 'boulder', 'tallgrass'] : sun ? ['shrub', 'palmetto', 'fern', 'agave', 'shrub'] : cold ? ['shrub', 'fern', 'shrub', 'tallgrass'] : ['shrub', 'shrub', 'fern', 'tallgrass'];
     const extras = own.i(0, 9), swim = !inner && !rural && deep > 12 && m.wide > 12 && own.chance(sun ? 0.55 : dry ? 0.4 : wealthy ? 0.35 : 0.06), seedF = this.seed(fence || 'x', 3, own);
 
     if (ring === 1) {
@@ -499,15 +500,16 @@ export class Places {
   #southfield(p, r, side, { width, at }, from, to, { low, region }) {
     const { state, homes, nav } = this.game, half = width / 2, wx = p.x + state.fx, wz = p.z + state.fz, spot = (s, off) => { const m = at(s); return [m.x - m.tz * off * side, m.z + m.tx * off * side, m]; };
     // fruit off the back of a trailer, on the wide bit of the verge
-    if (r.chance(0.035) && region !== 'highland') { const [x, z, m] = spot((from + to) / 2, half + 5.4); if (!homes.covers(x, z) && !state.water(x, z) && !nav.around(x, z, 9).some((e) => e.width < width - 1)) this.put('peachstand', x, z, Math.atan2(m.tz * side, -m.tx * side), { few: 7 }); return; }
-    const sort = noise(wx / 620, wz / 620, 41 + side); if (sort >= 0.36 || state.height(p.x, p.z) < DRAINED) return;
+    if (r.chance(0.035) && region !== 'highland') { const [x, z, m] = spot((from + to) / 2, half + 5.4); if (!homes.covers(x, z) && !state.water(x, z) && !nav.around(x, z, 9).some((e) => e.width < width - 1)) this.put('peachstand', x, z, Math.atan2(m.tz * side, -m.tx * side), { few: 7, words: low === 'FL' ? r.pick(['ORANGES', 'ORANGES', 'CITRUS', 'MANGOES', 'STRAWBERRIES', 'BOILED PEANUTS', 'HONEY', 'KEY LIME PIE']) : '' }); return; }
+    const sort = noise(wx / 620, wz / 620, 41 + side); if (sort >= 0.36 || state.height(p.x, p.z) < drained(low)) return;
     const [cx, cz] = spot((from + to) / 2, half + 30); if (this.#woods(p.tile, cx, cz) > 0.3 || homes.covers(cx, cz) || state.water(cx, cz)) return;
     const kind = crop(wx, wz, side, sort, low), [ax, az] = spot(from, half + 7), [bx, bz] = spot(to, half + 7);
     if (kind === 'pasture' || kind === 'hay') this.run(sort < 0 ? 'railfence' : 'wirefence', side > 0 ? bx : ax, side > 0 ? bz : az, side > 0 ? ax : bx, side > 0 ? az : bz, { few: 1 });
     if (kind === 'hay') { for (let i = 0; i < 7; i++) { const [x, z, m] = spot(r.n(from, to), half + r.n(14, 58)); this.put('roundbale', x, z, Math.atan2(m.tx, m.tz) + r.n(-0.2, 0.2), { few: 4 }); } return; }
     if (kind === 'corn') { for (let off = half + 11; off < half + 28; off += 1.05) for (let s = from; s < to; s += 2.4) { const [x, z, m] = spot(s + r.n(-0.1, 0.1), off); if (!homes.covers(x, z)) this.put('corn', x, z, Math.atan2(m.tx, m.tz) + (r.chance(0.5) ? Math.PI : 0), { few: 3, sink: 0.05, k: r.n(0.88, 1.12) }); } return; }
-    if (kind !== 'cotton' && kind !== 'peanuts') return;
-    const rows = kind === 'cotton' ? 4.85 : 5.46; for (let off = half + 10 + rows / 2; off < half + 52; off += rows) for (let s = from + 4; s < to - 1; s += 8) { const [x, z, m] = spot(s, off); if (!homes.covers(x, z) && !nav.around(x, z, 7).length) this.put(kind, x, z, Math.atan2(m.tx, m.tz), { few: 2, sink: 0.05 }); }
+    if (kind === 'cane') { for (let off = half + 11; off < half + 46; off += 1.9) for (let s = from; s < to; s += 2.4) { const [x, z, m] = spot(s + r.n(-0.1, 0.1), off); if (!homes.covers(x, z)) this.put('cane', x, z, Math.atan2(m.tx, m.tz) + (r.chance(0.5) ? Math.PI : 0), { few: 3, sink: 0.05, k: r.n(0.88, 1.12) }); } return; }
+    if (!['cotton', 'peanuts', 'strawberry'].includes(kind)) return;
+    const rows = kind === 'cotton' ? 4.85 : kind === 'strawberry' ? 3.95 : 5.46; for (let off = half + 10 + rows / 2; off < half + 52; off += rows) for (let s = from + 4; s < to - 1; s += 8) { const [x, z, m] = spot(s, off); if (!homes.covers(x, z) && !nav.around(x, z, 7).length) this.put(kind, x, z, Math.atan2(m.tx, m.tz), { few: 2, sink: 0.05 }); }
     if (kind === 'cotton' && r.chance(0.12)) for (let i = 0; i < 4; i++) { const [x, z, m] = spot((from + to) / 2 + i * 2.6, half + 8); this.put('cottonmodule', x, z, Math.atan2(m.tx, m.tz) + Math.PI / 2, { few: 2 }); }
   }
 
@@ -533,7 +535,7 @@ export class Places {
     const { state, homes, nav } = this.game, { warm = 0.5, damp = 0.5 } = tile.climate || {}, town = state.town(p.x, p.z); if (town?.city && town.share < 0.5) return;
     // cordgrass on the salt marsh, as far as there is any
     if (tile.marsh) { const n = tile.grid, salt = (x, z) => tile.marsh[Math.min(n - 1, Math.max(0, Math.round((z - tile.z0) / tile.size * (n - 1)))) * n + Math.min(n - 1, Math.max(0, Math.round((x - tile.x0) / tile.size * (n - 1))))]; if (salt(p.x, p.z) > 90) { for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { const x = p.x + (i - 5.5) * 4 + r.n(-0.8, 0.8), z = p.z + (j - 5.5) * 4 + r.n(-0.8, 0.8); if (salt(x, z) < 130 || homes.covers(x, z) || nav.around(x, z, 9).length) continue; this.put('cordgrass', x, z, r.i(0, 3) * 1.571 + r.n(-0.3, 0.3), { few: 4, k: r.n(0.85, 1.15), sink: 0.1 }); } return; } }
-    const list = tile.climate?.south ? ['fern', 'fern', 'shrub', 'tallgrass', 'log', tile.climate.south.low ? 'palmetto' : 'stump'] : warm > 0.8 ? ['palmetto', 'palmetto', 'fern', 'tallgrass', 'shrub', 'log'] : damp < 0.3 ? ['agave', 'boulder', 'tallgrass', 'boulder', 'shrub'] : warm < 0.5 ? ['fern', 'boulder', 'log', 'shrub', 'stump', 'fern'] : ['fern', 'shrub', 'log', 'tallgrass', 'stump', 'boulder'];
+    const list = tile.climate?.south?.low === 'FL' ? ['palmetto', 'palmetto', 'fern', 'palmetto', 'tallgrass', 'log'] : tile.climate?.south ? ['fern', 'fern', 'shrub', 'tallgrass', 'log', tile.climate.south.low ? 'palmetto' : 'stump'] : warm > 0.8 ? ['palmetto', 'palmetto', 'fern', 'tallgrass', 'shrub', 'log'] : damp < 0.3 ? ['agave', 'boulder', 'tallgrass', 'boulder', 'shrub'] : warm < 0.5 ? ['fern', 'boulder', 'log', 'shrub', 'stump', 'fern'] : ['fern', 'shrub', 'log', 'tallgrass', 'stump', 'boulder'];
     // it grows in drifts: a middle for each, and a few of a kind round it
     const bare = damp < 0.3; let cx = 0, cz = 0, kind = list[0];
     for (let i = 0; i < (bare ? 12 : 40); i++) {

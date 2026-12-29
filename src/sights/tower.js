@@ -5,6 +5,7 @@
 //   crowns   a pair in white, one with a square crown and one with a round one
 // Each has a lobby that can be walked into.
 import { K, TAU, mix, rect, circle, grow, spin } from './kit.js';
+import { lounge } from './fit.js';
 
 const KINDS = { spire, round, pyramid, crowns };
 export default function* tower(k) { yield* (KINDS[k.site.kind] || spire)(k); }
@@ -30,11 +31,13 @@ function lobby(k, half, high, { stone = '#c9b9a4', wood = '#6d4a30', turn = 0, u
   k.enter(0.5);
   k.flat(sq(half - 0.2), 0.07, stone, K.TILES); k.flat(sq(half - 0.2), high, '#e8e4da', K.PLAIN, -1);
   k.prism(sq(core), 0, high, wood, K.PANEL, { roof: null }); k.solid(sq(core), high);
-  for (const s of [-1, 1]) for (let q = -2; q <= 2; q++) { const p = at(q * core * 0.36, s * (core + 0.04)); k.bar(p[0], p[1], core * 0.24, 0.12, turn, 0, 2.6, '#c8ab6a', K.METAL); const l = at(q * core * 0.36, s * (core + 0.12)); k.bar(l[0], l[1], 0.5, 0.06, turn, 2.75, 2.95, '#ffcf87', K.LAMP); }
+  for (const s of [-1, 1]) { const p = at(0, s * (core + 0.03)); k.item('liftdoors', p[0], p[1], -turn + (s > 0 ? 0 : Math.PI), { words: `${Math.max(2, Math.floor(core * 2 / 2.1) - 1)}`, far: true, seed: Math.round(half) % 4 }); }
   for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if (Math.max(Math.abs(a), Math.abs(b)) === 2) { const p = at(a * half * 0.36, b * half * 0.36); k.bar(p[0], p[1], half * 0.16, half * 0.16, turn, high - 0.14, high - 0.06, '#fff0d2', K.LAMP); }
-  const d = at(0, half * 0.68); k.bar(d[0], d[1], 7, 1, turn, 0, 1.12, '#2f2d2c', K.PANEL, { roof: stone }); k.solid(spin(rect(d[0], d[1], 7, 1), turn, d[0], d[1]), 1.1);
+  const d = at(0, half * 0.68); k.item('reception', d[0], d[1], -turn, { words: '6', far: true, seed: Math.round(half) % 5 });
+  // gates to the lifts either side of it, sofas in the corners, something green and something odd
+  for (const s of [-1, 1]) { const g = at(s * (core * 0.5 + 3.6), core + 2.6), c = at(s * half * 0.62, half * 0.62), e = at(s * half * 0.62, -half * 0.62), t = at(s * (half * 0.84), 0), wl = at(s * (core + 0.08), 0); if (half > 13) k.item('badgegates', g[0], g[1], -turn, { words: half > 17 ? '4' : '3', far: true, seed: 1 }); lounge(k, c[0], c[1], -turn + (half > 17 ? s * 0.4 : 0), { y: 0.07, seed: 2 + s, far: true, green: half > 17 ? 'greentub' : '' }); if (half > 14) lounge(k, e[0], e[1], -turn, { y: 0.07, seed: 3 + s }); k.item('indoorpalm', t[0], t[1], 0, { words: '4.4', far: true, seed: s + 1 }); k.item('greenwall', wl[0], wl[1], -turn + s * Math.PI / 2, { words: '4 3', y: 0.4, far: true, seed: 1 }); }
+  { const o = at(half * 0.36, half * 0.84), w = at(-half * 0.36, half * 0.84); k.item('sculpture', o[0], o[1], 0.4, { words: `${Math.min(4.6, high * 0.5).toFixed(1)}`, far: true, seed: Math.round(half * 3) % 7 }); k.item('totem', w[0], w[1], -turn, { words: 'DIRECTORY', far: true }); }
   const n = at(0, core + 0.1); k.sign(name, n[0], high * 0.62, n[1], -turn, across, 1.1, { ink: '#f2e3bd', lit: 0.9, day: 0.5 });
-  for (const s of [-1, 1]) { const p = at(s * half * 0.72, half * 0.72); k.lathe(p[0], p[1], [[0.5, 0], [0.62, 0.9], [0.5, 0.92]], 14, '#3a3835', K.STONE); for (let q = 0; q < 11; q++) { const t = q * 2.4, r = 0.5 + (q % 3) * 0.24; k.sheet([[p[0], 0.9, p[1]], [p[0] + Math.cos(t - 0.3) * r * 0.6, 1.7, p[1] + Math.sin(t - 0.3) * r * 0.6], [p[0] + Math.cos(t) * r * 1.3, 2.3 - (q % 4) * 0.2, p[1] + Math.sin(t) * r * 1.3], [p[0] + Math.cos(t + 0.3) * r * 0.6, 1.7, p[1] + Math.sin(t + 0.3) * r * 0.6]], '#3f6a35', K.PLAIN); } }
   k.leave();
 }
 // a glass ground floor with a way in at the middle of its `open` sides; the walls that go with it

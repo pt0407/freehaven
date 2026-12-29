@@ -9,7 +9,6 @@ import { SPOTS } from './spots.js';
 import { YARD } from './shipyard.js';
 import * as THREE from 'three';
 import { WEAPONS } from './player.js';
-import { ITEMS, VESTS } from './gear.js';
 
 const $ = (id) => document.getElementById(id);
 const CELL = 250;                 // metres of map drawn together
@@ -17,6 +16,18 @@ const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
 const v = new THREE.Vector3();
 
 const ICONS = { mall: '🛍️', store: '🏬', tech: '💻', luxury: '💎', toys: '🧸', deli: '🥪', diner: '🍽️', pizza: '🍕', sweets: '🧁', grocer: '🧺', books: '📚', show: '🎭', arena: '🏟️' };
+
+// a picture cut down to what is on it, shown as big as fits in `wide` by `high`
+function trimmed(pic, wide = 128, high = 46) {
+  const { width: w, height: h } = pic, d = pic.getContext('2d').getImageData(0, 0, w, h).data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < x0) return pic;
+  const c = document.createElement('canvas'), a = x1 - x0 + 1, b = y1 - y0 + 1, k = Math.min(wide / a, high / b);
+  c.width = a; c.height = b; c.getContext('2d').drawImage(pic, x0, y0, a, b, 0, 0, a, b);
+  c.style.width = `${Math.round(a * k)}px`; c.style.height = `${Math.round(b * k)}px`;
+  return c;
+}
 
 export class Hud {
   constructor(game, data) {
@@ -37,9 +48,26 @@ export class Hud {
     el.hidden = !text;
   }
 
-  prompt(text) { this.set('prompt', settings.hint(text)); }
-
-  toggleBag() { this.bag = !this.bag; }
+  // what can be done here: the key as a key, the words after it, and how far along
+  // it is if it is being done
+  prompt(text) {
+    if (this.shown.prompt === text) return;
+    this.shown.prompt = text;
+    const el = $('prompt');
+    el.hidden = !text;
+    if (!text) return;
+    el.textContent = '';
+    const done = /^(.*?)…\s+(\d+)%$/.exec(text), say = done ? done[1] : settings.hint(text);
+    for (const part of say.split(/\s+·\s+/)) {
+      const [, key, words] = /^([A-Z]|Tab|Space|Shift|Enter|Click|Hold [A-Z])\s{2,}(.*)$/s.exec(part) || [null, '', part];
+      const s = document.createElement('span');
+      if (key) { const k = document.createElement('kbd'); k.textContent = key; s.append(k); }
+      s.append(words);
+      el.append(s);
+    }
+    el.classList.toggle('busy', !!done);
+    if (done) { const i = document.createElement('i'), u = document.createElement('u'); u.style.width = `${done[2]}%`; i.append(u); el.append(i); }
+  }
 
   // what is carried and worn, and what is wrong with them
   #status(p) {
@@ -54,12 +82,6 @@ export class Hud {
     if (life.food < 20) wrong.push(life.food < 8 ? 'STARVING' : 'HUNGRY');
     if (life.energy < 20) wrong.push(life.energy < 8 ? 'EXHAUSTED' : 'TIRED');
     this.set('status', wrong.join('   ·   '));
-    let bag = '';
-    if (this.bag) {
-      const worn = [p.vest ? `${VESTS[p.vest.kind].name} ${Math.round(p.vest.hp)}%` : '', p.helmet ? `Helmet ${Math.round(p.helmet.hp)}%` : ''].filter(Boolean).join(', ');
-      bag = ['BAG  (I closes)', ...Object.entries(p.items).map(([id, n]) => `${ITEMS[id].name}  ×${n}`), `Wearing: ${worn || 'no armour'}`, 'H treat wounds   ·   G eat or drink'].join('\n');
-    }
-    this.set('bag', bag);
   }
 
   toast(words) {
@@ -323,7 +345,7 @@ export class Hud {
       }
       if (letter) {
         g.fillStyle = '#111';
-        g.font = `800 ${Math.round(size * 1.25)}px Arial`;
+        g.font = `800 ${Math.round(size * 1.25)}px "Avenir Next Condensed", "Arial Narrow", Arial`;
         g.fillText(letter, px, py + 1);
       }
       return [px, py];
@@ -349,7 +371,7 @@ export class Hud {
       if (!big) continue;
       this.hits.push({ px, py, x: s.x, z: s.z, name: s.name });
       if (scale < 0.42) continue;
-      g.font = '700 17px Arial';
+      g.font = '700 17px "Avenir Next Condensed", "Arial Narrow", Arial';
       g.lineWidth = 4;
       g.strokeStyle = 'rgba(10,12,16,.9)';
       g.strokeText(s.name, px, py + size + 13);
@@ -386,7 +408,7 @@ export class Hud {
     g.fillStyle = 'rgba(0,0,0,.75)';
     g.beginPath(); g.arc(cx + nx * rim, cy + ny * rim, 14, 0, 7); g.fill();
     g.fillStyle = '#fff';
-    g.font = '800 18px Arial';
+    g.font = '800 18px "Avenir Next Condensed", "Arial Narrow", Arial';
     g.textAlign = 'center';
     g.fillText('N', cx + nx * rim, cy + ny * rim + 1);
 
@@ -394,7 +416,7 @@ export class Hud {
     if (goal && !big) {
       const far = Math.round(Math.hypot(goal.x - at.x, goal.z - at.z));
       const text = length(this.game.gps.route?.whole ? this.game.gps.left : far);
-      g.font = '700 22px Arial';
+      g.font = '700 22px "Avenir Next Condensed", "Arial Narrow", Arial';
       const wide = g.measureText(text).width + 22;
       g.fillStyle = 'rgba(0,0,0,.72)';
       g.fillRect(c.width - wide - 8, 8, wide, 32);
@@ -413,7 +435,7 @@ export class Hud {
     g.fillStyle = 'rgba(0,0,0,.68)';
     g.fillRect(0, c.height - 34, c.width, 34);
     g.fillStyle = '#fff';
-    g.font = '600 21px Arial';
+    g.font = '600 21px "Avenir Next Condensed", "Arial Narrow", Arial';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText(text, c.width / 2, c.height - 16);
@@ -422,7 +444,7 @@ export class Hud {
   // beside the whole country: where he is, and the town being pointed at
   #abroad(g, c, left, px, py) {
     const { frames, state, player, gps, phone } = this.game, { chart } = this, here = state.town(player.at.x, player.at.z), c2 = chart.choice, over = px < left ? chart.at(px, py) : null, s = c2 || over;
-    const line = (text, y, size, colour, weight = 600) => { g.font = `${weight} ${size}px Arial`; g.fillStyle = colour; g.textAlign = 'left'; g.fillText(text, left + 24, y, 332); };
+    const line = (text, y, size, colour, weight = 600) => { g.font = `${weight} ${size}px "Avenir Next Condensed", "Arial Narrow", Arial`; g.fillStyle = colour; g.textAlign = 'left'; g.fillText(text, left + 24, y, 332); };
     line('YOU ARE IN', 122, 16, '#8d95a5', 800);
     line(here ? here.name : frames.home ? 'New York City' : 'Open country', 150, 25, '#fff', 800);
     if (here) line(here.state.name, 178, 18, '#c9cfda');
@@ -445,7 +467,7 @@ export class Hud {
       const box = { y0: y, y1: y + 54, act }, hot = px > left && py > box.y0 && py < box.y1, main = !chart.buttons.length;
       chart.buttons.push(box);
       g.fillStyle = main ? (hot ? '#ffe07a' : '#ffd233') : hot ? '#39404e' : '#262b36'; g.beginPath(); g.roundRect(left + 20, y, 340, 54, 9); g.fill();
-      g.fillStyle = main ? '#14161b' : '#fff'; g.font = '800 21px Arial'; g.textAlign = 'left'; g.fillText(words, left + 40, y + 28);
+      g.fillStyle = main ? '#14161b' : '#fff'; g.font = '800 21px "Avenir Next Condensed", "Arial Narrow", Arial'; g.textAlign = 'left'; g.fillText(words, left + 40, y + 28);
       if (cost != null) { g.textAlign = 'right'; g.fillText(`$${cost}`, left + 340, y + 28); }
       y += 64;
     }
@@ -463,10 +485,10 @@ export class Hud {
     g.textAlign = 'left';
     g.textBaseline = 'middle';
     g.fillStyle = '#ffd233';
-    g.font = '800 26px Arial';
+    g.font = '800 26px "Avenir Next Condensed", "Arial Narrow", Arial';
     g.fillText(this.picking ? 'WHERE TO?' : country ? 'THE COUNTRY' : (this.game.state.place(this.game.player.at.x, this.game.player.at.z) || (this.game.frames.home ? Math.abs(this.game.player.at.x) < 1340 && Math.abs(this.game.player.at.z) < 1500 ? 'East Village' : 'New York City' : 'Open country')).toUpperCase().slice(0, 22), left + 24, 36);
     g.fillStyle = '#8d95a5';
-    g.font = '600 19px Arial';
+    g.font = '600 19px "Avenir Next Condensed", "Arial Narrow", Arial';
     g.fillText(this.game.clock.text(), left + 24, 66);
     const step = Math.min(36, (c.height - 150) / Math.max(1, rows.length));
     this.rows = rows.map((m, i) => ({ m, y: 108 + i * step, half: step / 2 }));
@@ -475,18 +497,18 @@ export class Hud {
       g.fillStyle = hex(m.colour);
       g.beginPath(); g.arc(left + 36, y, 12, 0, 7); g.fill();
       g.fillStyle = '#111';
-      g.font = '800 16px Arial';
+      g.font = '800 16px "Avenir Next Condensed", "Arial Narrow", Arial';
       g.textAlign = 'center';
       g.fillText(m.letter, left + 36, y + 1);
       g.textAlign = 'left';
       g.fillStyle = '#e8ebf0';
-      g.font = '600 20px Arial';
+      g.font = '600 20px "Avenir Next Condensed", "Arial Narrow", Arial';
       g.fillText(m.name.length > 28 ? `${m.name.slice(0, 27)}…` : m.name, left + 60, y);
     });
     const [px, py] = this.pointer || [-99, -99];
     if (country) { this.#abroad(g, c, left, px, py); return; }
     const tag = (text, x, y) => {
-      g.font = '700 24px Arial';
+      g.font = '700 24px "Avenir Next Condensed", "Arial Narrow", Arial';
       const wide = g.measureText(text).width + 24;
       const at = Math.max(wide / 2 + 6, Math.min(c.width - wide / 2 - 6, x));
       g.fillStyle = 'rgba(0,0,0,.9)';
@@ -526,14 +548,14 @@ export class Hud {
     const scale = this.big ? Math.min(c.width / fw, c.height / fd) * 0.88 : room.field ? 7.5 : 13;
     g.setTransform(1, 0, 0, 1, 0, 0);
     // the yard stands on the river
-    g.fillStyle = room.marks?.length ? '#17304a' : '#2b2e33';
+    g.fillStyle = room.field ? '#17304a' : '#2b2e33';
     g.fillRect(0, 0, c.width, c.height);
     g.translate(c.width / 2, this.big ? c.height / 2 : c.height * 0.62);
     g.rotate(turn);
     g.scale(scale, scale);
     g.translate(this.big ? -(fx + fw / 2) : -at.x, this.big ? -(fz + fd / 2) : -at.z);
     const view = g.getTransform();
-    if (room.marks?.length) {
+    if (room.field) {
       // the shore it hangs off, and the road in
       g.fillStyle = '#34392f';
       g.fillRect(fx - 90, fz - 40, 92, fd + 80);
@@ -604,7 +626,7 @@ export class Hud {
       g.beginPath(); g.arc(px, py, letter ? 11 : 6.5, 0, 7); g.fill();
       if (!letter) return;
       g.fillStyle = '#111';
-      g.font = '800 15px Arial';
+      g.font = '800 15px "Avenir Next Condensed", "Arial Narrow", Arial';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText(letter, px, py + 1);
@@ -623,7 +645,7 @@ export class Hud {
     // names on the places, upright however the map is turned
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.font = `700 ${this.big ? 19 : 15}px Arial`;
+    g.font = `700 ${this.big ? 19 : 15}px "Avenir Next Condensed", "Arial Narrow", Arial`;
     g.lineWidth = 4;
     g.strokeStyle = 'rgba(8,10,14,.85)';
     g.fillStyle = '#eef1f6';
@@ -634,12 +656,12 @@ export class Hud {
       g.strokeText(m.label, lx, ly);
       g.fillText(m.label, lx, ly);
     }
-    if (this.big && room.marks?.length) {
+    if (this.big && room.field) {
       const rows = [['#ffd233', 'K  Kessler, the store key'], ['#ffd233', '$  lockbox'], ['#e8ecf4', 'M  something to hit with'], ['#e8ecf4', 'i  duty board    C  camera feed'],
         ['#ff4436', 'guards and what they see'], ['#ffbe3c', 'gravel and steel: loud'], ['#ff9f2e', 'locked']];
       g.fillStyle = 'rgba(0,0,0,.74)';
       g.fillRect(12, 12, 312, rows.length * 28 + 16);
-      g.font = '600 18px Arial';
+      g.font = '600 18px "Avenir Next Condensed", "Arial Narrow", Arial';
       g.textAlign = 'left';
       rows.forEach(([colour, words], i) => {
         g.fillStyle = colour;
@@ -660,7 +682,7 @@ export class Hud {
     g.beginPath(); g.moveTo(0, -16); g.lineTo(11, 12); g.lineTo(0, 5); g.lineTo(-11, 12); g.closePath();
     g.stroke(); g.fill();
     g.restore();
-    this.#strip(g, c, job.name || { jail: 'Rikers Island', bank: 'Bank', jeweller: 'Jeweller', museum: 'Museum', shipyard: this.big ? 'Harbor Point Shipyard   ·   M: close' : 'Harbor Point Shipyard' }[job.id] || '');
+    this.#strip(g, c, job.name || { jail: this.game.ops.sentence?.name || 'County jail', bank: 'Bank', jeweller: 'Jeweller', museum: 'Museum', shipyard: this.big ? 'Harbor Point Shipyard   ·   M: close' : 'Harbor Point Shipyard' }[job.id] || '');
   }
 
   toggleMap() {
@@ -750,7 +772,8 @@ export class Hud {
     const used = new Set();
     for (const m of marks) {
       const d = Math.hypot(m.x - at.x, m.z - at.z);
-      if (!m.big && d > 90) continue;
+      // no label once he is standing at it
+      if (d < (m.big ? 4 : 7) || (!m.big && d > 90)) continue;
       v.set(m.x, 3.4, m.z).project(camera);
       let x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight;
       const behind = v.z > 1;
@@ -777,6 +800,11 @@ export class Hud {
     const w = WEAPONS[player.weapon];
     this.set('weapon', player.car ? (settings.values.units === 'kmh' ? `${Math.round(player.car.speed * 3.6)} km/h` : `${Math.round(player.car.speed * 2.237)} mph`) : w.mag ? `${w.name}  ${player.reloading ? 'reloading' : `${player.mags[player.weapon]} / ${player.ammo[player.weapon]}`}`
       : w.kind === 'throw' ? `${w.name}  ${this.game.arsenal.counts}` : w.name);
+    if (this.shown.arm !== (player.car ? 'car' : w.id)) {
+      const id = player.car ? 'car' : w.id, pic = id === 'car' || id === 'fists' ? null : this.game.stills.copy(id, () => { this.shown.arm = null; });
+      this.shown.arm = id;
+      $('arm').replaceChildren(...(pic ? [trimmed(pic)] : []));
+    }
     $('health').firstElementChild.style.width = `${player.health}%`;
     $('armor').firstElementChild.style.width = `${player.armor}%`;
     this.#status(player);
@@ -802,7 +830,7 @@ export class Hud {
     if (phone.way && !town.room) marks.push({ x: phone.way.x, z: phone.way.z, colour: 0xffd233, letter: '◆', name: phone.way.name, big: true });
     // what belongs to New York City is not marked where he is not
     const { frames, state } = this.game;
-    if (!frames.home) for (let i = marks.length - 1; i >= 0; i--) { const m = marks[i]; if (m.letter === '◆') continue; if (m.big || m.letter === '!') marks[i] = { ...m, x: m.x - state.fx, z: m.z - state.fz }; else marks.splice(i, 1); }
+    if (!frames.home) for (let i = marks.length - 1; i >= 0; i--) { const m = marks[i]; if (m.letter === '◆') continue; if (m.here) continue; if (m.big || m.letter === '!') marks[i] = { ...m, x: m.x - state.fx, z: m.z - state.fz }; else marks.splice(i, 1); }
     this.game.gps.follow(frames.home ? story.destination || jobs.job?.target || phone.way : phone.way);
     this.game.gps.show();
     this.#world(marks, camera);

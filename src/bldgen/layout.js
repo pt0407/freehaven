@@ -25,6 +25,8 @@ const TYPES = {
   postwar: { layer: M.GLAZED, bay: 3.1, winW: 1.9, winH: 1.4, sill: 0.9, lintels: ['none'], crown: 'coping', recess: 0.12, panes: 3, sliding: true },
   modern: { layer: M.PAINT, bay: 2.9, winW: 2.45, winH: 2.3, sill: 0.35, lintels: ['none'], crown: 'coping', recess: 0.14, panes: 2 },
   glass: { layer: M.PAINT, bay: 1.6, winW: 1.5, winH: 2.6, sill: 0.45, lintels: ['none'], crown: 'coping', recess: 0.04, curtain: true },
+  // flats with the sea in front of them: glass from floor to ceiling and a balcony to each
+  condo: { layer: M.PAINT, bay: 3.7, winW: 3.2, winH: 2.45, sill: 0.08, lintels: ['none'], crown: 'coping', recess: 0.08, panes: 3, balcony: true },
   church: { layer: M.ASHLAR, bay: 3.3, winW: 1.3, winH: 3.8, sill: 1.1, lintels: ['bow'], crown: 'modillion', recess: 0.4, stained: true, gable: true },
   school: { layer: M.BRICK, bay: 2.3, winW: 1.75, winH: 2.4, sill: 0.85, lintels: ['flat'], crown: 'modillion', recess: 0.2, panes: 3, bands: true },
   garage: { layer: M.PAINTED, bay: 4.2, winW: 2.6, winH: 1.3, sill: 1.3, lintels: ['flat'], crown: 'coping', recess: 0.15, panes: 3, garage: true },
@@ -38,7 +40,7 @@ export function kindOf(b) {
     case 'limestone': return 'prewar';
     case 'castiron': return 'castiron';
     case 'warehouse': return 'loft';
-    case 'postwar': case 'modern': case 'glass': case 'church': case 'school': case 'garage': return b.style;
+    case 'postwar': case 'modern': case 'glass': case 'church': case 'school': case 'garage': case 'condo': return b.style;
     default:
       if (house && b.height <= 17 && year < 1920) return 'rowhouse';
       return year >= 1901 ? 'newlaw' : 'tenement';
@@ -53,7 +55,7 @@ export function spec(b, kind = kindOf(b)) {
   let wall = lin(...own);
   if (kind === 'castiron') wall = pick([lin(0.82, 0.79, 0.7), lin(0.62, 0.6, 0.55), lin(0.24, 0.25, 0.26), lin(0.5, 0.2, 0.15)], r);
   const h = Math.max(3.5, b.height);
-  const frame = kind === 'postwar' || kind === 'glass' || kind === 'modern' ? pick([FRAMES[1], FRAMES[4]], r) : pick(FRAMES, r);
+  const frame = kind === 'postwar' || kind === 'glass' || kind === 'modern' || kind === 'condo' ? pick([FRAMES[1], FRAMES[4]], r) : pick(FRAMES, r);
   const dark = kind === 'brownstone';
   const trim = dark ? wall.map((v) => v * 0.8) : pick(STONES, r);
   const s = {

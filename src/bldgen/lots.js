@@ -6,7 +6,7 @@
 import { spec, storeys, bays } from './layout.js';
 
 export const STYLES = ['brick_red', 'brick_cream', 'fireescape', 'limestone', 'warehouse', 'brownstone', 'postwar', 'glass',
-  'modern', 'castiron', 'church', 'school', 'garage'];
+  'modern', 'castiron', 'church', 'school', 'garage', 'condo'];
 const ROWS = new Set([0, 1, 2, 3, 5, 9]);
 const BRICKS = [[142, 72, 56], [122, 58, 47], [160, 98, 74], [178, 152, 120], [198, 184, 152], [150, 118, 90], [108, 72, 60], [92, 60, 52], [170, 88, 66], [186, 168, 140], [134, 84, 66], [204, 196, 178]];
 const PAINTS = [[146, 74, 60], [214, 208, 194], [92, 108, 118], [112, 54, 48], [196, 170, 120]];

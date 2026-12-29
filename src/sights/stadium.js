@@ -3,6 +3,7 @@
 // building looking at the city, and eight petals that slide off the opening like
 // the shutter of a camera. Gates lead through the stands to the field.
 import { K, TAU, mix, clamp, step, rnd, rect, circle, oval, spin } from './kit.js';
+import { stall, wallbits } from './fit.js';
 
 const A = 138, B = 116, SQUARE = 2.7;             // half its length and width, and how square it is
 const FRONT = [67.5, 37.5, 5.5];                  // the first row
@@ -12,11 +13,11 @@ const OPEN = 57, PETALS = 8;
 
 const lowEnd = [FRONT[0] + LOW.rows * LOW.deep, FRONT[1] + LOW.rows * LOW.deep];
 const power = (d) => mix(FRONT[2], 4.2, clamp(d / 26, 0, 1));
-const ringAt = (a, b, p, n) => oval(0, 0, a, b, p, n, -TAU / n);
+export const ringAt = (a, b, p, n) => oval(0, 0, a, b, p, n, -TAU / n);
 const facing = (t) => Math.abs(Math.atan2(Math.sin(t), Math.cos(t)));
 
 // a bank of seats, row on row, with aisles; `skip(i, y)` leaves out a stretch
-function* tier(k, t, n, seat, { skip = () => false, pow = () => t.power, aisle = 4 } = {}) {
+export function* tier(k, t, n, seat, { skip = () => false, pow = () => t.power, aisle = 4 } = {}) {
   let r0 = ringAt(t.a, t.b, pow(0), n);
   for (let r = 0; r < t.rows; r++) {
     const d = (r + 1) * t.deep, y = t.y + r * t.rise, r1 = ringAt(t.a + d, t.b + d, pow(d), n); let run = 0;
@@ -115,8 +116,8 @@ export default function* stadium(k) {
   // food and shirts along the way round
   const names = ['HALFTIME GRILL', 'PEACH CART', 'KESTREL BBQ', 'FIRST DOWN DOGS', 'TEAM STORE', 'SWEET TEA CO', 'WAFFLE CORNER', 'END ZONE PIZZA'];
   for (let q = 0; q < 16; q++) { const i = Math.round((q + 0.5) * n / 16), a = back[i], b = back[(i + 1) % n], mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2, l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[1] - a[1]) / l, nz = -(b[0] - a[0]) / l, yaw = Math.atan2(nx, nz), o = 0.06;
-    k.bar(mx + nx * 0.5, mz + nz * 0.5, 7, 1, -yaw, 3.1, 4.3, q % 2 ? red : '#15161a', K.PANEL); k.sign(names[q % 8], mx + nx * (1.02 + o), 3.35, mz + nz * (1.02 + o), yaw, 6.2, 0.75, { ink: '#fff', lit: 1, day: 0.5 });
-    k.bar(mx + nx * 0.03, mz + nz * 0.03, 6.4, 0.1, -yaw, 1.1, 2.9, '#ffdca0', K.LAMP); k.bar(mx + nx * 0.6, mz + nz * 0.6, 6.6, 0.9, -yaw, 0, 1.1, '#3b3f45', K.PANEL, { roof: '#b9bcc0' }); k.solid(spin(rect(mx + nx * 0.6, mz + nz * 0.6, 6.6, 0.9), -yaw, mx + nx * 0.6, mz + nz * 0.6), 1.1);
+    if (q % 8 === 4) k.front(mx - nz * 6.4 + nx * 0.12, mz + nx * 6.4 + nz * 0.12, mx + nz * 6.4 + nx * 0.12, mz - nx * 6.4 + nz * 0.12, { h: 3.2, top: 4.5, name: names[4], trade: 'clothing', colour: red, seed: q }); else stall(k, mx + nx * 2.7, mz + nz * 2.7, yaw, names[q % 8], { L: 7, tables: 4, seed: q % 3 }); void o;
+    { const side = (x, z) => [mx + nz * x + nx * z, mz - nx * x + nz * z]; const [a1, b1] = side(9.6, 0.1), [c1, d1] = side(-9.6, 0.1); wallbits(k, a1, b1, yaw, { set: q % 2 ? ['bintrio', 'waterfountain'] : ['vending', 'vending', 'bintrio'] }); k.item('jerseywall', c1, d1, yaw, { words: `5 ${red} #f4f6f8`, far: true, seed: q % 3 }); }
     k.sign(`SECTIONS ${101 + q * 3}-${103 + q * 3}`, mx + nx * 0.4 + nz * 7, 6.2, mz + nz * 0.4 - nx * 7, yaw, 5, 0.8, { ink: '#fff', lit: 0.7, day: 0.3 }); }
   yield;
 
@@ -135,9 +136,10 @@ export default function* stadium(k) {
     // the way in from the street
     const p = outer(g * TAU / 4, -3.6), yaw = Math.atan2(p[0], p[1]), pu = Math.sign(Math.round(p[0])), pv = Math.sign(Math.round(p[1])); k.bar(p[0] + pu * 2.4, p[1] + pv * 2.4, 15, 5, -yaw, 6.2, 6.9, red, K.PANEL); k.sign(`GATE ${g + 1}`, p[0] + pu * 5, 6.95, p[1] + pv * 5, yaw, 7, 1.7, { ink: '#ffffff', lit: 1.1, day: 0.1 });
     for (const w of [-7, 7]) { const x = p[0] + pu * 4.4 + (pv ? w : 0), z = p[1] + pv * 4.4 + (pu ? w : 0); k.cone(x, z, 0.32, 0.32, 0, 6.3, 10, '#d9dde0', K.METAL); k.post(x, z, 0.4, 6); }
-    for (const w of [-4.6, -1.7, 1.7, 4.6]) { const x = p[0] - pu * 3.5 + (pv ? w : 0), z = p[1] - pv * 3.5 + (pu ? w : 0); k.box(x, z, pv ? 0.35 : 1.6, pv ? 1.6 : 0.35, 0, 1.15, '#3b3f45', K.PANEL); k.post(x, z, 0.35, 1.15); }
+    for (const w of [-4.2, 4.2]) { const x = p[0] - pu * 3.5 + (pv ? w : 0), z = p[1] - pv * 3.5 + (pu ? w : 0); k.item('turnstiles', x, z, yaw, { words: '4', far: true }); k.item('security', p[0] + pu * 0 - pu * 9.5 + (pv ? w * 1.25 : 0), p[1] - pv * 9.5 + (pu ? w * 1.25 : 0), yaw, { far: true }); }
   }
   yield;
+  k.roofed = false;        // from here on the roof may be open
   // the wall round the field, with its ribbon of lights
   const board = ringAt(FRONT[0] - 0.05, FRONT[1] - 0.05, FRONT[2], n), way = (i) => i % 12 === 6;
   for (let i = 0; i < n; i++) if (!gate(i)) { const a = board[i], b = board[(i + 1) % n], o = [-(a[0] + b[0]), 0, -(a[1] + b[1])]; k.quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], LOW.y + 0.85, b[1]], [a[0], LOW.y + 0.85, a[1]], way(i) ? '#8f8d88' : '#16171b', way(i) ? K.CONCRETE : K.PANEL, o); k.quad([a[0], LOW.y, a[1]], [b[0], LOW.y, b[1]], [b[0], LOW.y + 0.85, b[1]], [a[0], LOW.y + 0.85, a[1]], '#2a2c31', K.PANEL, o.map((v) => -v)); if (!way(i)) { k.wall(a, b, LOW.y + 0.8); k.quad([a[0] * 0.999, 0.25, a[1] * 0.999], [b[0] * 0.999, 0.25, b[1] * 0.999], [b[0] * 0.999, 1.15, b[1] * 0.999], [a[0] * 0.999, 1.15, a[1] * 0.999], red, K.SCREEN, o, [[i * 4, 0], [i * 4 + 4, 0], [i * 4 + 4, 0.9], [i * 4, 0.9]]); } }

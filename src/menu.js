@@ -85,10 +85,11 @@ const PAGES = {
 const HOW = [
   STORY ? ['Story', 'The gold ring outside Marisol’s door starts it. Coloured rings start jobs.'] : ['Jobs', 'Coloured rings start jobs. Shops, colleges and offices hire too.'],
   ['Police', 'They only know what a witness, alarm or camera tells them. Stop the call, or change how you look.'],
+  ['Arrested', 'Pay bail at the desk, serve the time, or break out. Every prison is laid out differently, and the worse the crime the harder it is.'],
   ['Stealth', 'Crouch. Seen? Knock them out before the ring runs down. Use or click behind someone for a takedown.'],
   ['Bodies', 'Use over a body searches it. Grab drags it by the arms; carry puts it over your shoulder.'],
-  ['Cars', 'Take any car. Change your jacket at your boot, at home or at a laundry. Stopped, open the car editor.'],
-  ['Getting about', 'Rent a scooter, bike or skateboard from the pavement, or ring a taxi on your phone.'],
+  ['Cars', 'Take any car. The headlight key goes round full, off and automatic. Stopped, open the car editor.'],
+  ['Getting about', 'Rent a scooter, bike or skateboard from the pavement, book a Vrooma on your phone, or wave down a passing cab. Not from a highway.'],
   ['Weapons', 'Hold the weapon wheel, or press 1 to 0. Scroll to step through. Left button attacks, right button aims.'],
   ['Empty hands', 'The right button gives the finger. Some people take it badly.'],
 ];
@@ -144,7 +145,7 @@ export class Menu {
     add('Controls', () => this.show('Keys'));
     add('How to play', () => this.show('how'));
     if (!title) add('Main menu', () => { g.keep(); this.open('title'); });
-    $('sub').textContent = title ? 'East Village, New York' : `Paused  ·  ${g.clock.text()}`;
+    $('sub').textContent = title ? 'Atlanta, Georgia' : `Paused  ·  ${g.clock.text()}`;
   }
 
   // ---- the panel on the right ----

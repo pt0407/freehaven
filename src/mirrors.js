@@ -30,7 +30,7 @@ export class Mirrors {
   }
 
   dress(on) {
-    const { fleet, scene, player } = this.game, k = scene.environmentIntensity * 1.35;
+    const { fleet, scene, player } = this.game, k = scene.environmentIntensity;
     for (const car of fleet.cars) {
       if (on && Math.hypot(car.pos.x - player.at.x, car.pos.z - player.at.z) > 140) continue;
       for (const m of this.#skins(car)) {
@@ -51,9 +51,8 @@ export class Mirrors {
     if (++this.count % EVERY && this.env) return;
     if (this.face === 0) { this.at.set(player.at.x, player.at.y + 1.6, player.at.z); this.eye.position.copy(this.at); this.eye.updateMatrixWorld(); }
     if (this.eye.coordinateSystem !== renderer.coordinateSystem) { this.eye.coordinateSystem = renderer.coordinateSystem; this.eye.updateCoordinateSystem(); }
-    const was = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate, tone = renderer.toneMapping;
+    const was = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate;
     renderer.shadowMap.autoUpdate = false;
-    renderer.toneMapping = THREE.NoToneMapping;
     do {
       const eye = this.eye.children[this.face];
       eye._reversedDepth = game.camera.reversedDepth;
@@ -69,7 +68,6 @@ export class Mirrors {
       this.env = this.pmrem.fromCubemap(this.cube.texture, this.env);
       AROUND.real = true;
     }
-    renderer.toneMapping = tone;
     renderer.setRenderTarget(was);
     renderer.shadowMap.autoUpdate = auto;
   }

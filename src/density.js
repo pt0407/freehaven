@@ -4,7 +4,7 @@
 import { settings } from './settings.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLEET, MODELS } from './cargen/index.js';
+import { FLEET, HIRE, MODELS } from './cargen/index.js';
 import { GROW } from './scale.js';
 import { levels } from './day.js';
 import { behind } from './signals.js';
@@ -88,13 +88,13 @@ export class Density {
     const { garage, world } = this.game;
     const works = garage.works;
     this.shapes = new Map();
-    const kinds = [...Object.keys(MODELS), 'taxi'];
+    const kinds = [...Object.keys(MODELS).filter((k) => !MODELS[k].cabOnly), ...HIRE];
     const made = [];
     for (const kind of kinds) {
       const spec = FLEET[kind] || { model: kind };
       const t = works.template(spec.model, spec.livery || null);
       const parts = ['paint', 'paint2', 'detail'].filter((p) => t.far[p]).map((p) => coat(t.far[p], p === 'paint'));
-      if (kind === 'taxi') {
+      if (t.extras.taxi_sign && FLEET[kind]?.cab && !FLEET[kind].auto) {
         const sign = block(0.5, 0.2, 0.3).translate(0, t.height - 0.02, -0.2);
         parts.push(sign);
       }
@@ -316,7 +316,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       for (const s of slots) this.#empty(s);
       this.curbs.delete(edge);
     }
-    const kinds = [...this.shapes.keys()].filter((k) => k !== 'taxi' && k !== 'transit');
+    const kinds = [...this.shapes.keys()].filter((k) => !FLEET[k]?.cab && k !== 'transit');
     const weights = kinds.map((k) => MODELS[k].weight ?? 1), total = weights.reduce((a, b) => a + b, 0);
     this.#lots(p, kinds, weights, total);
     let fresh = 0;
@@ -576,9 +576,10 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   #spawn(p, near) {
     const g = this.game;
     // at a landmark most of them are there for it, not for the street outside
-    const own = g.sights?.ways(), list = own?.length && Math.random() < 0.65 ? own : this.streets;
+    const own = g.sights?.ways(), list = own?.length && this.there < this.fits && Math.random() < 0.65 ? own : this.streets;
     for (let tries = 0; list.length && tries < (list === own ? 24 : 12); tries++) {
       const edge = list[Math.floor(Math.random() * list.length)];
+      if (list !== own && this.paths?.has(edge)) continue;
       // the avenues draw the crowds, long blocks more than short
       if (Math.random() > Math.min(1, edge.len / 90) * (edge.width > 17 * GROW ? 1 : 0.65) || edge.name === 'Shipyard Road') continue;
       const w = { edge, s: Math.random() * edge.len, dir: Math.random() < 0.5 ? 1 : -1, side: Math.random() < 0.5 ? 1 : -1,
@@ -593,7 +594,7 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
       if (d < near || d > WALK_R || Math.random() > 40 / d || g.world.inBuilding(w.x, w.z, 0.3) || g.world.deckAt(w.x, w.z) || g.kerbs.surface(w.x, w.z) === 1) continue;
       // nobody turns up out of thin air close in front of him
       if (this.look && d < 48 && this.walkers.length > 60 && ((w.x - p.x) * this.look.x + (w.z - p.z) * this.look.z) / d > 0.4) continue;
-      this.walkers.push(w);
+      this.walkers.push(w); if (list === own) this.there++;
       return true;
     }
     return false;
@@ -626,8 +627,11 @@ vec3 transformed = iPos + vec3(face.y, 0.0, -face.x) * position.x * iData.w + ve
   #walk(dt, p, beat) {
     const g = this.game, crowd = g.crowd;
     this.mood = levels(p.x, p.z, g.clock);
-    const want = Math.round(PEOPLE * Math.max(this.mood.feet, g.sights?.busy(g.clock) || 0) * settings.values.people);
-    const real = crowd.peds.filter((q) => !q.brain && !q.post && !q.route);
+    const real = crowd.peds.filter((q) => !q.brain && !q.post && !q.route), inside = g.sights?.ways();
+    // a short path holds a few people, not a column of them
+    this.fits = 0; this.there = 0; this.paths = inside?.length ? new Set(inside) : null;
+    if (this.paths) { this.fits = inside.reduce((n, e) => n + e.len, 0) / 4.5; for (const w of this.walkers) if (this.paths.has(w.edge)) this.there++; for (const q of real) if (this.paths.has(q.edge)) this.there++; }
+    const want = Math.round(Math.max(PEOPLE * this.mood.feet, Math.min(PEOPLE * (g.sights?.busy(g.clock) || 0), inside?.length ? this.fits / 0.65 : 1e9)) * settings.values.people);
     this.look = g.camera.getWorldDirection(this.eye ||= new THREE.Vector3());
     if (beat) {
       // someone in the flesh left behind goes back to being one of the crowd

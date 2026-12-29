@@ -1,4 +1,6 @@
 // Rafa: walking, jumping, punching and shooting, and the camera behind him.
+import { hail } from './holds.js';
+import { Parkour } from './parkour.js';
 import { stagger } from './balance.js';
 import * as THREE from 'three';
 import { clamp, damp, rayCapsule, wrap } from './util.js';
@@ -16,6 +18,7 @@ const AIM_FOV = { pistol: 46, rifle: 38, shotgun: 50 };
 
 export class Player {
   constructor(game, person) {
+    this.parkour = new Parkour(this);
     this.game = game;
     this.person = person;
     this.pos = person.root.position;
@@ -70,6 +73,12 @@ export class Player {
   // start using something from the bag; it takes a moment and both hands
   consume(id) {
     if (this.dead || this.using || this.game.boarding.busy) return false;
+    // food and drink come out of the bag and into his hand
+    if (this.items[id] && (id === 'food' || id === 'drink') && !this.car) {
+      if (!this.game.doing.unpack(id === 'food' ? 'hotdog' : 'energy')) return false;
+      this.items[id]--;
+      return true;
+    }
     if (!this.items[id]) { this.game.hud.toast(`No ${ITEMS[id].name.toLowerCase()}`); return false; }
     this.reloading = 0;
     this.using = { id, t: 0, time: ITEMS[id].time, words: ITEMS[id].name };
@@ -88,6 +97,7 @@ export class Player {
   }
 
   refresh() {
+    if (this.game.doing.hand) return this.game.doing.toss();
     if (this.health < 100 && this.items.food) return this.consume('food');
     if (this.items.drink) return this.consume('drink');
     if (this.items.food) return this.consume('food');
@@ -160,7 +170,7 @@ export class Player {
     const g = this.game, job = g.ops?.job;
     if (g.bodies?.held) return 'Your hands are full: put the body down first';
     if (isGun(w) && g.phone?.cheats.guns) return null;
-    if (job?.id === 'jail') return 'Taken off you at the Rikers gate';
+    if (job?.id === 'jail') return `Taken off you at the gate of ${job.room.prison?.name?.[0] || 'the jail'}`;
     if (job?.arms) {                                   // the night at the yard
       if (isGun(w)) return 'No guns tonight: one shot brings the harbour police';
       if (w.kind === 'throw') return 'Nothing to throw tonight';
@@ -180,6 +190,7 @@ export class Player {
       this.game.sound.tone(200, 0.09, 0.12, 140);
       return;
     }
+    if (i) this.game.doing.clear();
     this.game.lastWeapon = this.weapon;
     this.weapon = i;
     this.reloading = 0;
@@ -231,6 +242,7 @@ export class Player {
     this.health = 0;
     this.dead = true;
     this.using = null;
+    this.game.doing.clear();
     this.bleeding = 0;
     // falls where they stand; in a car, or already falling, stays as they are
     if (!this.car && !this.game.boarding.busy) this.doll = new Ragdoll(this.person, new THREE.Vector3(0, 0.6, 0), { motion: this.vel.clone() });
@@ -303,7 +315,24 @@ export class Player {
       this.rolling = null;
       return;
     }
+    // something being done by hand, with his feet given over to it
+    if (this.game.doing.step(dt, input)) {
+      this.ads = this.aiming = false;
+      this.rolling = null;
+      this.low = false;
+      this.vel.set(0, 0, 0);
+      this.game.arsenal.hide();
+      const { root } = this.person;
+      root.rotation.set(0, this.yaw, 0);
+      root.visible = true;
+      this.leaning = false;
+      if (!this.deed.legs) this.person.move(0);
+      this.person.tick(dt);
+      this.person.finishing(dt);
+      return;
+    }
     if (this.game.takedown.step(dt)) { this.ads = false; this.aiming = false; this.rolling = null; return; }
+    if (this.parkour.step(dt, input)) { this.sightK = 0; this.rolling = null; return; }
     const held = this.game.bodies.held;
     if (held) Object.assign(input, { fire: false, aim: false, jump: false, sprint: false, roll: false });
     const w = WEAPONS[this.weapon];
@@ -313,7 +342,11 @@ export class Player {
     // only through his own eyes does the gun come up to the eye; from behind it is the camera that closes in
     this.sightK = (this.sightK || 0) + ((this.ads && this.first ? 1 : 0) - (this.sightK || 0)) * damp(14, dt);
     if (this.sightK < 0.002) this.sightK = 0;
-    if (input.fire && this.cooldown <= 0 && !this.reloading && !this.using) this.#attack(w, input);
+    if (this.game.doing.hand) {
+      // a click is a mouthful, not a blow
+      if (input.fire && this.cooldown <= 0) { this.cooldown = 0.3; this.game.doing.mouthful(); }
+      if (input.sprint && this.deed) { this.deed.stop(false); this.deed = null; }
+    } else if (input.fire && this.cooldown <= 0 && !this.reloading && !this.using) this.#attack(w, input);
 
     // movement, relative to where the camera looks
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
@@ -327,14 +360,20 @@ export class Player {
     const top = (held ? (held.mode === 'drag' ? 1.15 : 1.75) : this.low ? 1.7 : gunUp ? 2.4 : this.using ? 1.4 : run ? 6 : !!input.walk !== (settings.values.pace === 'jog') ? 3.1 : 1.6)
       * (1 - 0.55 * this.hobble) * (this.vest ? VESTS[this.vest.kind].pace : 1);
     if (this.rolling) { mx = this.rolling.x; mz = this.rolling.z; }
-    const ease = damp(this.grounded ? (this.rolling ? 30 : 10) : 2, dt);
-    const rate = this.rolling ? 5.4 : top;
+    const slide = this.parkour.sliding(dt, input) ? this.parkour.slide : null;
+    if (slide) { mx = slide.x; mz = slide.z; }
+    const ease = damp(this.grounded ? (this.rolling || slide ? 30 : 10) : 2, dt);
+    const rate = slide ? slide.speed : this.rolling ? 5.4 : top;
     this.vel.x += (mx * rate - this.vel.x) * ease;
     this.vel.z += (mz * rate - this.vel.z) * ease;
-    if (input.jump && this.grounded) this.vel.y = 4.6;
+    // something in the way of a jump is climbed; in the air there is still a moment to catch hold
+    if (input.jump && (this.grounded || this.vel.y > -4)) {
+      if (this.parkour.jump()) { this.parkour.step(dt, input); return; }
+      if (this.grounded) this.vel.y = 4.6;
+    }
     this.vel.y -= 14 * dt;
     this.pos.addScaledVector(this.vel, dt);
-    const floor = world.floorAt(this.pos.x, this.pos.z, this.pos.y);
+    const floor = Math.max(world.floorAt(this.pos.x, this.pos.z, this.pos.y), this.parkour.floor(this.pos.x, this.pos.z, this.pos.y) ?? -1e9);
     // knees give on landing, harder from higher
     const was = this.grounded;
     this.grounded = this.pos.y <= floor + 0.06 && this.vel.y <= 0;
@@ -342,6 +381,7 @@ export class Player {
     this.land = Math.max(0, (this.land || 0) - dt * 3.2);
     if (this.pos.y < floor) this.pos.y = floor;
     if (this.grounded) {
+      if (!was) this.parkour.landed(-this.vel.y, Math.hypot(this.vel.x, this.vel.z));
       this.vel.y = 0;
       this.pos.y += (floor - this.pos.y) * damp(20, dt);
     }
@@ -372,13 +412,14 @@ export class Player {
     this.person.backwards = this.backing;
     this.person.root.rotation.y = this.yaw + this.legs;
     const kneel = this.using && (this.using.id === 'search' || this.using.id === 'medkit');
-    this.crouch = (this.crouch || 0) + ((this.low || this.rolling || kneel ? 1 : haul ? 0.55 : 0) - (this.crouch || 0)) * damp(10, dt);
+    this.crouch = (this.crouch || 0) + ((this.low || this.rolling || slide || kneel ? 1 : haul ? 0.55 : 0) - (this.crouch || 0)) * damp(10, dt);
     this.person.limping = this.hobble > 0.3;
     if (this.doing) this.person.play(this.doing, 0.3);
-    else this.person.move(this.rolling ? 1.4 : speed, Math.max(this.crouch, this.land * 0.8));
+    else this.person.move(slide ? 0 : this.rolling ? 1.4 : speed, Math.max(this.crouch, this.land * 0.8));
     this.person.root.visible = true;
     this.person.tick(dt);
     this.#handle();
+    if (this.hailing > 0) { this.hailing -= dt; hail(this.person, this.yaw, Math.min(1, this.hailing * 3, (2 - this.hailing) * 4), this.hailing); }
     // the hips go one way, so the back turns the other
     if (Math.abs(this.legs) > 0.02) {
       this.person.lean('Spine', UP, -this.legs * 0.5);
@@ -402,6 +443,7 @@ export class Player {
       }
     }
     if (this.rolling) this.#tumble(dt);
+    else if (slide) { this.game.arsenal.hide(); this.parkour.slidePose(); }
     else this.game.arsenal.pose(dt, w, gunUp, input.aim);
     this.game.guns.effects();
     // the head follows the eye
@@ -409,6 +451,7 @@ export class Player {
     this.glance = (this.glance || 0) + ((Math.abs(turn) < 1.5 && !gunUp ? turn : 0) - (this.glance || 0)) * damp(7, dt);
     this.person.lean('Neck', UP, this.glance * 0.35);
     this.person.lean('Head', UP, this.glance * 0.3);
+    this.person.finishing(dt);
     this.#barge();
     this.stride += speed * dt;
     if (this.grounded && speed > 0.8 && this.stride > (speed > 3 ? 1.5 : 0.8)) {
@@ -481,7 +524,7 @@ export class Player {
     for (const car of this.game.fleet.cars) {
       const l = car.local(this.pos.x, this.pos.z);
       const wx = car.halfW + 0.3, wz = car.halfL + 0.3;
-      if (Math.abs(l.x) >= wx || Math.abs(l.z) >= wz || this.pos.y > car.pos.y + car.height - 0.2) continue;
+      if (Math.abs(l.x) >= wx || Math.abs(l.z) >= wz || this.pos.y > car.pos.y + this.parkour.carTop(car, l) - 0.2) continue;
       const outX = wx - Math.abs(l.x), outZ = wz - Math.abs(l.z);
       const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
       if (outX < outZ) {
@@ -643,16 +686,16 @@ export class Player {
   }
 
   // what a ray from the eye meets first
-  trace(origin, dir, max) {
+  trace(origin, dir, max, except = null) {
     const { world, fleet, crowd } = this.game;
     const hit = { t: world.rayWalls(origin, dir, max), type: null, target: null, head: false };
-    if (hit.t < max) hit.type = 'wall';
+    if (hit.t < max) { hit.type = 'wall'; hit.normal = this.game.bullets?.facing(dir); }
     if (dir.y < -0.001) {
       const t = (origin.y - world.floorAt(this.at.x, this.at.z, this.at.y)) / -dir.y;
       if (t < hit.t) { hit.t = t; hit.type = 'ground'; }
     }
     for (const car of fleet.cars) {
-      if (car === this.car) continue;
+      if (car === this.car && !except) continue;
       const l = car.local(origin.x, origin.z);
       const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
       const o = [l.x, origin.y - car.pos.y, l.z];
@@ -669,6 +712,7 @@ export class Player {
     }
     const bone = new THREE.Vector3();
     for (const ped of crowd.peds) {
+      if (ped === except) continue;
       if (ped.ragdoll) {
         // lying down: the body is wherever its bones are
         if (Math.hypot(ped.pos.x - origin.x, ped.pos.z - origin.z) > hit.t + 2) continue;

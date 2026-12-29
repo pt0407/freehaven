@@ -1,5 +1,6 @@
 // What a witness can say about the player, and the ways of changing it: the
 // jacket, a bandana over the face, the barber.
+import { dress, undress } from './wardrobe.js';
 import * as THREE from 'three';
 import { frame, hang } from './gear.js';
 
@@ -10,7 +11,18 @@ export const OUTFITS = [
   { id: 'grey', name: 'Grey jacket', words: 'grey jacket', colour: [112, 114, 118] },
   { id: 'olive', name: 'Olive field jacket', words: 'olive jacket', colour: [84, 88, 52] },
   { id: 'tan', name: 'Tan coat', words: 'tan coat', colour: [164, 128, 86] },
-  { id: 'jail', name: 'Jail orange', words: 'orange jumpsuit', colour: [222, 104, 34] },
+  { id: 'tee', name: 'White tee and jeans', words: 'white T-shirt', wear: 'tee' },
+  { id: 'hoodie', name: 'Grey hoodie', words: 'grey hoodie', wear: 'hoodie' },
+  { id: 'flannel', name: 'Red flannel', words: 'red flannel shirt', wear: 'flannel' },
+  { id: 'leather', name: 'Leather jacket', words: 'black leather jacket', wear: 'leather' },
+  { id: 'track', name: 'Navy tracksuit', words: 'navy tracksuit', wear: 'track' },
+  { id: 'puffer', name: 'Orange puffer', words: 'orange puffer jacket', wear: 'puffer' },
+  { id: 'polo', name: 'Green polo and khakis', words: 'green polo shirt', wear: 'polo' },
+  { id: 'jersey', name: 'Peachtree jersey', words: 'red jersey', wear: 'jersey' },
+  { id: 'camo', name: 'Camo jacket', words: 'camouflage jacket', wear: 'camo' },
+  { id: 'suit', name: 'Pinstripe suit', words: 'dark pinstripe suit', wear: 'suit' },
+  { id: 'jail', name: 'Jail orange', words: 'orange jumpsuit', wear: 'inmate', kept: true },
+  { id: 'officer', name: 'Officer’s uniform', words: 'corrections uniform', wear: 'officer', kept: true },
 ];
 
 // the jacket is the only deep red on him: repaint those pixels, keep their shading
@@ -61,7 +73,10 @@ export class Disguise {
 
   wear(index) {
     this.outfit = ((index % OUTFITS.length) + OUTFITS.length) % OUTFITS.length;
-    const { colour, id } = OUTFITS[this.outfit];
+    const { colour, id, wear } = OUTFITS[this.outfit], { person } = this.game.player;
+    // a whole outfit, or his own jacket in another colour
+    if (wear) { dress(person, wear, { all: true }); return; }
+    if (person.outfit) undress(person);
     for (const part of this.body) {
       let map = part.map;
       if (colour) {
@@ -75,7 +90,7 @@ export class Disguise {
 
   next() {
     let next = (this.outfit + 1) % OUTFITS.length;
-    if (OUTFITS[next].id === 'jail') next = 0;
+    if (OUTFITS[next].kept) next = 0;
     this.wear(next);
     return OUTFITS[this.outfit].name;
   }

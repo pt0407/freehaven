@@ -11,6 +11,7 @@ const STEPS = {
   people: [0.4, 'Casting New Yorkers', 0.56],
   cars: [0.56, 'Tuning up the cars', 0.74],
   city: [0.74, 'Opening for business'],
+  Atlanta: [0.78, 'Flying you to Atlanta'],
   'streets round you': [0.82, 'Furnishing your block'],
   shaders: [0.84, 'Warming up the graphics', 1],
   done: [1, 'Ready'],

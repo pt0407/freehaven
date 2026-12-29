@@ -54,6 +54,12 @@ class Mesh {
 const EYE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 const times = (a, b) => { const o = new Array(12); for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) o[r * 4 + c] = a[r * 4] * b[c] + a[r * 4 + 1] * b[4 + c] + a[r * 4 + 2] * b[8 + c] + (c === 3 ? a[r * 4 + 3] : 0); return o; };
 
+// a stroke that doubles back on itself, as at the waist of a B, is two strokes
+function strokes([path, shut]) {
+  const cut = shut ? [] : path.map((q, i) => { const a = path[i - 1], b = path[i + 1]; if (!a || !b) return 0; const u = [q[0] - a[0], q[1] - a[1]], v = [b[0] - q[0], b[1] - q[1]]; return u[0] * v[0] + u[1] * v[1] < -0.05 * Math.hypot(...u) * Math.hypot(...v) ? i : 0; }).filter(Boolean);
+  let from = 0; const out = []; for (const i of [...cut, path.length - 1]) { out.push([path.slice(from, i + 1), shut]); from = i; } return out;
+}
+
 export class Form {
   constructor(detail = 0, size = 0) {
     this.detail = detail;
@@ -314,7 +320,7 @@ export class Form {
     if (this.small(h * 1.6)) return this;
     const k = h / 6, w = k * 4 * wide / 0.667, t = h * weight / 2, step = w + h * gap; let left = x - (words.length * step - h * gap) / 2;
     for (const letter of words.toUpperCase()) {
-      for (const [path, shut] of glyph(letter, !this.detail)) {
+      for (const [path, shut] of glyph(letter, !this.detail).flatMap(strokes)) {
         const p = path.map(([a, b]) => [left + a / 4 * w, y + b * k]), n = p.length, rows = p.map((q, i) => {
           const a = p[i - 1] || (shut ? p[n - 2] : null), b = p[i + 1] || (shut ? p[1] : null), da = a && unit([q[0] - a[0], q[1] - a[1], 0]), db = b && unit([b[0] - q[0], b[1] - q[1], 0]), d = unit(add(da || [0, 0, 0], db || [0, 0, 0])), m = Math.min(1.8, da && db ? 1 / Math.max(0.4, dot(d, da)) : 1);
           const e = !a ? -t * 0.9 : !b ? t * 0.9 : 0; return [1, -1].map((s) => this.v([q[0] - d[1] * t * m * s + d[0] * e, q[1] + d[0] * t * m * s + d[1] * e, z], [0, 0, 1], q[0], q[1]));

@@ -32,12 +32,14 @@ export class Boarding {
   enter(car) {
     const p = this.game.player;
     if (this.act || p.dead || car.type === 'wreck') return;
+    if (car.pilotless) { this.game.hud.toast('No wheel and no pedals in there. Call one on the phone to ride in it'); return; }
     // lying on its side: heave it back over
     if (Math.abs(car.tip.a) > 0.6) {
       car.tip.v = -Math.sign(car.tip.a) * 6;
       this.game.sound.sample(this.game.sound.crashed, 0.3, 0.7);
       return;
     }
+    this.game.doing.clear();
     const l = car.local(p.pos.x, p.pos.z);
     let side = l.x >= 0 ? 1 : -1;
     // with a friend in the passenger seat, he goes to the wheel's door

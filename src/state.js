@@ -137,6 +137,12 @@ export class StateMap {
     return out.sort((a, b) => (a.d + a.level * 50) - (b.d + b.level * 50));
   }
 
+  // every near square round here is up (or is never going to be)
+  settled(at) {
+    if (this.job || this.todo.length) return false;
+    return this.#wanted(at).every((w) => w.level || this.tiles.has(w.key) || this.failed.has(w.key));
+  }
+
   update(dt, at, budget = pace.left(3)) {
     if (!this.have) return;
     // a square goes up a step at a time, over as many frames as it needs
@@ -463,6 +469,9 @@ export class StateMap {
     Object.assign(CITY, away ? { ground: -1e9, x: -1, z: -1 } : this.city);
     this.wait = 0;
   }
+
+  // what flies from a pole there, by a number from 0 to 1: the country's flag, the state's or the town's
+  flag(x, z, r) { const home = this.#tileAt(x, z)?.climate?.home; return r < 0.6 ? 'us' : r < 0.87 ? (home === 'GA' || home === 'FL' ? home.toLowerCase() : 'us') : 'city'; }
 
   // the giga map's town or city that reaches a spot: { name, state, x, z, r } or null
   town(x, z) {

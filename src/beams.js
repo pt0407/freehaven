@@ -3,8 +3,8 @@
 // every line of sight what light is passing through it: from the nearest dozen
 // lamps, each worked out from its own shape, and from the sun by its shadow map.
 import * as THREE from 'three';
-import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { AIR, SHARED } from './shade.js';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { SHARED } from './shade.js';
 import { BRIGHT } from './field.js';
 
 const MOST = 14;                         // lamps worked out at once: the nearest
@@ -96,11 +96,9 @@ const nearest = [];
 
 const ahead = new THREE.Vector3();
 
-export class Beams extends Pass {
+export class Beams {
   constructor(game) {
-    super();
     this.game = game;
-    this.needsSwap = false;
     this.much = 1;
     this.quad = new FullScreenQuad();
     this.target = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -126,7 +124,7 @@ export class Beams extends Pass {
     };
     for (const l of lamps.around(eye.x, eye.z, REACH)) if (l.on && l.flare && l.radius > 26) see(l.x, l.y, l.z, l);
     for (const car of fleet.cars) {
-      if (car.type === 'wreck' || car.type === 'parked' || (car === player.car && car.dark)) continue;
+      if (car.type === 'wreck' || car.type === 'parked' || (car === player.car && car.dark) || car.beam === 0) continue;
       see(car.pos.x + Math.sin(car.yaw) * car.halfL, car.pos.y + 0.7, car.pos.z + Math.cos(car.yaw) * car.halfL, car);
     }
     nearest.sort((a, b) => a[0] - b[0]);
@@ -141,10 +139,11 @@ export class Beams extends Pass {
     u.many.value = n;
   }
 
-  render(renderer, write, read) {
-    const { game } = this, { camera, sun, look, weather } = game, u = MARCH.uniforms;
+  // over the light of the scene in `drawn`, as far as `depth` says each thing is
+  lay(drawn, depth) {
+    const { game } = this, { renderer, camera, sun, look, weather } = game, u = MARCH.uniforms;
     if (look.inside) return;
-    const rain = weather?.now.rain || 0, haze = Math.min(1, Math.max(0, AIR[19] * 1700 - 1.2) * 0.12), night = look.night;
+    const rain = weather?.now.rain || 0, { haze } = look, night = look.night;
     // the sun's shafts show when one looks toward it, and most when it is low
     const facing = Math.max(0, camera.getWorldDirection(ahead).dot(look.light)), low = 1 - Math.min(1, look.light.y / 0.75);
     const shafts = (look.moonlit > 0 ? 0.004 : (0.05 + 0.9 * facing ** 3) * (0.25 + 0.75 * low) * 0.05) * (1 + haze * 2);
@@ -152,8 +151,8 @@ export class Beams extends Pass {
     this.#choose(u.eye.value, ahead, night);
     u.sunColour.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(sun.intensity * shafts);
     if (!u.many.value && sun.intensity * shafts < 0.001) return;
-    u.thick.value = this.much * 0.031 * (1 + rain * 1.1 + haze * 4);
-    u.tDepth.value = this.depth;
+    u.thick.value = this.much * 0.006 * (1 + rain * 1.1 + haze * 4);
+    u.tDepth.value = depth;
     u.sunMap.value = sun.shadow.map?.depthTexture;
     u.sunWay.value.copy(sun.shadow.matrix);
     u.back.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
@@ -163,7 +162,7 @@ export class Beams extends Pass {
     renderer.setRenderTarget(this.target);
     this.quad.render(renderer);
     this.quad.material = LAY;
-    renderer.setRenderTarget(read);
+    renderer.setRenderTarget(drawn);
     this.quad.render(renderer);
     renderer.autoClear = clear;
   }

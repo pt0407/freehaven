@@ -1,5 +1,7 @@
 // The scanned people (Microsoft Rocketbox) with their motion capture, and the
 // crowd that walks the sidewalks, runs, fights and falls.
+import { casual, dress } from './wardrobe.js';
+import { Face } from './acts/face.js';
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, damp, pick, wrap } from './util.js';
@@ -11,7 +13,7 @@ import { once } from './pace.js';
 
 const NAMES = ['female_adult_01', 'female_adult_03', 'female_adult_05', 'female_adult_07', 'female_adult_09', 'female_adult_11',
   'male_adult_01', 'male_adult_03', 'male_adult_05', 'male_adult_09', 'male_adult_11'];
-const HERO = 'male_adult_07';
+export const HERO = 'male_adult_07';
 // these faces belong to Marisol, Dee, Crane and Teo: no passer-by wears them
 const STORY = ['female_adult_09', 'female_adult_11', 'male_adult_09', 'male_adult_05'];
 // more faces, loaded once the game is running so that the wait to play is no longer
@@ -156,6 +158,25 @@ export class Cast {
       await this.#dress(name, loaded[at]);
       progress?.();
     }
+    await this.#rafa(textures);
+  }
+
+  // a handful of them by name, for the studio
+  async few(gltf, textures, names) {
+    const model = (n) => gltf.loadAsync(`/freehaven/assets/models/people/${n}.glb`);
+    if (!this.motions) {
+      const [m, f] = await Promise.all([model('motion_m'), model('motion_f')]);
+      Object.assign(this, { model, motions: { m: { animations: m.animations }, f: { animations: f.animations } }, templates: {}, maps: new Set() });
+      this.measured = await (await fetch('/freehaven/assets/models/people/motion.json')).json();
+    }
+    for (const n of names) {
+      if (this.templates[n]) continue;
+      await this.#dress(n, await model(NAMES.includes(n) || n === HERO ? n : `roles/${n}`));
+      if (n === HERO) await this.#rafa(textures);
+    }
+  }
+
+  async #rafa(textures) {
     // Rafa wears his own colours
     // (the body keeps its picture: a new jacket is dyed from it, disguise.js)
     const own = { body: await textures.colour('/freehaven/assets/models/people/rafa/body_color.jpg', false), head: once(await textures.colour('/freehaven/assets/models/people/rafa/head_color.jpg', false)) };
@@ -211,6 +232,7 @@ export class Cast {
       for (const extra of ['color_1', 'uv1', 'uv2', plain && 'color']) if (extra) o.geometry.deleteAttribute(extra);
       for (const m of [o.material].flat()) {
         if (plain) m.vertexColors = false;
+        if (FORCE[name] && /(body|head)$/.test(m.name)) uniformed(m, FORCE[name]);
         if (m.transparent) {
           m.transparent = false; m.alphaTest = 0.4; m.depthWrite = true;
           // packed hair was combed when it was packed
@@ -238,7 +260,11 @@ export class Cast {
   }
 
   make(name = anyone(), tint = null) {
-    return new Person(this.templates[name] || this.templates[NAMES[0]], tint, name);
+    // a word for a tint is an outfit: wardrobe.js
+    const worn = typeof tint === 'string', person = new Person(this.templates[name] || this.templates[NAMES[0]], worn ? null : tint, name);
+    if (worn) { person.tint = tint; dress(person, tint); }
+    else if (!tint && name !== HERO && person.role === 'civilian') casual(person);
+    return person;
   }
 
   hero() {
@@ -256,9 +282,35 @@ function spareSkin(material) {
   float skin = smoothstep(0.07, 0.14, seen.r - seen.b) * step(seen.g, seen.r) * step(seen.b, seen.g + 0.02) * smoothstep(0.2, 0.32, seen.r);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), skin);
   diffuseColor *= sampledDiffuseColor;
-#endif`);
+#endif
+//dyed`);
   };
   material.customProgramCacheKey = () => 'dyed';
+}
+
+// the city's own uniform: whatever they were photographed in comes out dark navy,
+// cap and all, and nobody else's flag is on the sleeve. `cap`, `patch`: where in the picture
+const FORCE = {
+  police_male_01: { cloth: 0.5, dark: false, cap: [2, 2], patch: [0.105, 0.49, 0.185, 0.56] },
+  police_male_04: { cloth: 0.16, dark: true, cap: [0.54, 0.62], patch: [2, 2, 2, 2] },
+};
+function uniformed(material, how) {
+  const head = /head$/.test(material.name), f = (v) => v.toFixed(3);
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+  vec3 seen = pow(sampledDiffuseColor.rgb, vec3(0.4545));
+  float cloth = smoothstep(0.04, 0.12, seen.b - seen.r), shine = dot(seen, vec3(0.33)) / ${f(how.cloth)};
+  ${head ? `if (vMapUv.x > ${f(how.cap[0])} && vMapUv.y > ${f(how.cap[1])}) { cloth = 1.0; shine = seen.r / 0.5; }`
+    : how.dark ? 'cloth = max(smoothstep(0.32, 0.2, seen.r), smoothstep(0.02, 0.07, seen.b - seen.r)) * step(vMapUv.y, vMapUv.x > 0.42 && vMapUv.x < 0.58 ? 0.8 : 0.745); shine = min(shine, 1.25);'
+    : `if (vMapUv.x > ${f(how.patch[0])} && vMapUv.y > ${f(how.patch[1])} && vMapUv.x < ${f(how.patch[2])} && vMapUv.y < ${f(how.patch[3])}) { cloth = 1.0; shine = 0.95; }`}
+  sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, vec3(0.0135, 0.0185, 0.036) * shine * shine, cloth);
+  diffuseColor *= sampledDiffuseColor;
+#endif
+//dyed`);
+  };
+  material.customProgramCacheKey = () => `dyed-${head}-${how.cloth}`;
 }
 
 export class Person {
@@ -432,6 +484,23 @@ export class Person {
     this.#upright();
     this.#contact(dt);
     this.#give(dt);
+    if (!this.late) this.finishing(dt);
+  }
+
+  // hands that reach and hold, and a face that is alive: only for those doing
+  // something, and those near enough for it to be seen
+  finishing(dt) {
+    const { body, root } = this;
+    if (body?.awake) {
+      body.apply(dt);
+      if (!this.deeds && body.idle) body.awake = false;
+      return;
+    }
+    if (!Person.eye || !root.parent?.isScene || root.position.distanceToSquared(Person.eye) > 144) { if (this.face?.live) this.face.still(); return; }
+    this.face ||= new Face(this);
+    if (!this.gait && this.current?.getClip?.().name.startsWith('talk')) this.face.talk(0.25);
+    this.face.tick(dt);
+    this.face.live = true;
   }
 
   // struck: the part hit is thrown the way the blow went and springs back,
@@ -603,6 +672,7 @@ export class Person {
   }
 
   dispose() {
+    this.body?.empty();
     this.doll?.dispose();
     for (const material of this.skin?.materials || []) material.dispose();
     for (const m of this.meshes) {
@@ -761,6 +831,8 @@ export class Crowd {
     if (i < 0) return;                 // already gone, and its body handed on
     this.peds.splice(i, 1);
     const person = ped.person;
+    if (ped.deed) { ped.deed.stop(false); ped.deed = null; }
+    person.body?.empty();
     // kept for reuse: building a new body stalls a frame
     if (person.clean && this.spare.length < 64) {
       person.root.removeFromParent();
@@ -881,6 +953,7 @@ export class Crowd {
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const ped = this.peds[i];
       if (ped.held) continue;              // in his hands: bodies.js has them
+      if (ped.deed && (ped.deed.over || ped.ragdoll || ped.rising || !ped.alive || (ped.state === 'flee' && !ped.deed.brave))) { ped.deed.stop(); ped.deed = null; }
       const far = Math.hypot(ped.pos.x - player.x, ped.pos.z - player.z);
       if (!ped.keep && (far > 110 || ped.state === 'down' && (ped.timer > 30 || far > 70))) {
         this.remove(ped);
@@ -888,7 +961,10 @@ export class Crowd {
       }
       if (ped.health.step(dt) === 'killed' && ped.alive) { ped.die(); this.onBledOut?.(ped); }
       if (ped.ragdoll || ped.rising) { this.#loose(ped, dt, camera); continue; }
+      ped.person.deeds = !!ped.deed;
+      if (ped.deed) ped.deed.step(dt);
       if (carry(ped, dt, this.world)) { /* off balance, or getting out of the way */ }
+      else if (ped.deed?.lock) { if (!ped.deed.legs) ped.person.move(0); }
       else if (ped.brain) ped.brain(ped, dt);
       else if (ped.state === 'flee') this.#flee(ped, dt);
       else if (ped.state === 'fight') this.#fight(ped, dt, player);

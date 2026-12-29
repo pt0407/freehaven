@@ -9,6 +9,7 @@ import { made } from './forge/own.js';
 import { DOGS, hip, legs } from './forge/dogs.js';
 import { isOpen } from './day.js';
 import { pick } from './util.js';
+import { serve } from './acts/scenes.js';
 
 const BOX = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.36), new THREE.MeshStandardMaterial({ color: 0xa8804f, roughness: 0.9 })); m.castShadow = true; return m; };
 
@@ -38,8 +39,9 @@ export function dismiss(game, ped, loose = false) {
 // a line of people, the front one served now and then
 export class Line {
   // `spot(i)` gives where the i-th in line stands: { x, z, yaw }
-  constructor(game, spot, length) {
-    Object.assign(this, { game, spot, length, peds: [], wait: 4 });
+  // `serve(first, next)` if serving is something to see: true when it has begun
+  constructor(game, spot, length, serve = null) {
+    Object.assign(this, { game, spot, length, serve, peds: [], wait: 4 });
     for (let i = 0; i < length; i++) this.#join(true);
   }
 
@@ -63,8 +65,14 @@ export class Line {
       this.peds.splice(this.peds.indexOf(ped), 1);
       if (this.game.crowd.peds.includes(ped)) dismiss(this.game, ped, true);
     }
-    if ((this.wait -= dt) > 0) return;
-    this.wait = 6 + Math.random() * 7;
+    if (this.held || (this.wait -= dt) > 0) return;
+    this.wait = this.serve ? 1.5 + Math.random() * 2 : 6 + Math.random() * 7;
+    if (this.peds[0] && this.serve?.(this.peds[0], () => { this.held = false; this.#next(); })) { this.held = true; return; }
+    if (this.serve) this.wait += 5;
+    this.#next();
+  }
+
+  #next() {
     // served: off down the street, and someone else comes up behind
     const first = this.peds.shift();
     if (first) dismiss(this.game, first, true);
@@ -282,21 +290,36 @@ class Cart {
     this.pos = new THREE.Vector3(p.x, world.floorAt(p.x, p.z), p.z);
     // its counter faces the pavement side
     const nx = -p.fz, nz = p.fx;
-    this.front = { x: p.x + nx * 1.1, z: p.z + nz * 1.1 };
+    this.front = { x: p.x + nx * 0.86, z: p.z + nz * 0.86 };
     this.key = `cart:${Math.round(p.x)},${Math.round(p.z)}`;
     game.dressing?.addItems(this.key, [{ kind: 'foodcart', x: p.x, y: this.pos.y, z: p.z, yaw: Math.atan2(nx, nz), few: 4, words: menu.sign }]);
     density.vacate(p.x, p.z, 3);
-    this.vendor = hire(game, 'delivery_male_01', p.x - nx * 0.85, p.z - nz * 0.85);
-    this.vendor.post = { x: p.x - nx * 0.85, z: p.z - nz * 0.85, yaw: Math.atan2(nx, nz), clips: ['work_table', 'waiting', 'listen', 'work_table'] };
+    this.vendor = hire(game, 'delivery_male_01', p.x - nx * 0.8, p.z - nz * 0.8);
+    this.vendor.post = { x: p.x - nx * 0.8, z: p.z - nz * 0.8, yaw: Math.atan2(nx, nz), clips: ['work_table', 'waiting', 'listen', 'work_table'] };
     const back = Math.atan2(-nx, -nz);
     this.line = new Line(game, (i) => (i === 0 ? { x: this.front.x, z: this.front.z, yaw: back }
       : { x: this.front.x + p.fx * i * 0.95 + nx * 0.25, z: this.front.z + p.fz * i * 0.95 + nz * 0.25, yaw: Math.atan2(-p.fx, -p.fz) }),
-    2 + Math.floor(Math.random() * 3));
+    2 + Math.floor(Math.random() * 3), (first, next) => this.#serve(first, next));
   }
 
-  update(dt) { this.line.update(dt); }
+  // near enough to be watched, the one in front is really served
+  #serve(first, next) {
+    const { game, menu, vendor } = this;
+    if (vendor.deed || !vendor.alive || vendor.ragdoll || first.deed || !game.doing.near(first.pos, 26) || Math.hypot(first.pos.x - this.front.x, first.pos.z - this.front.z) > 0.7) return false;
+    const act = game.doing.give(first, function* (a) { const item = yield* serve(a, { server: vendor, kind: menu.kind, cost: menu.cost, ask: menu.ask }); a.got = item; });
+    if (act) act.next = next;
+    this.serving = act;
+    return !!act;
+  }
+
+  update(dt) {
+    this.line.update(dt);
+    const act = this.serving;
+    if (act?.over) { this.serving = null; act.next(); if (act.got && act.who.alive) this.game.doing.off(act.who, act.got); }
+  }
 
   remove() {
+    this.serving?.stop(false);
     this.line.remove();
     dismiss(this.game, this.vendor);
     this.game.dressing?.removeSquare(this.key);
@@ -419,13 +442,13 @@ class Heaps {
 
 const CARTS = {
   lunch: [
-    { name: 'HALAL BROTHERS', sign: 'HALAL', colour: 0xf2b21c, what: 'Chicken over rice', cost: 9, food: 55 },
-    { name: 'SABRETTI HOT DOGS', sign: 'HOT DOGS', colour: 0x1d5fb4, what: 'Hot dog with everything', cost: 4, food: 22 },
-    { name: 'DOSA ON WHEELS', sign: 'DOSA', colour: 0xc8452f, what: 'Masala dosa', cost: 10, food: 50 },
+    { name: 'HALAL BROTHERS', sign: 'HALAL', colour: 0xf2b21c, what: 'Chicken wrap', kind: 'wrap', ask: 'Chicken wrap, white sauce.', cost: 9 },
+    { name: 'SABRETTI HOT DOGS', sign: 'HOT DOGS', colour: 0x1d5fb4, what: 'Hot dog with everything', kind: 'hotdog', ask: 'One, with everything.', cost: 4 },
+    { name: 'DOSA ON WHEELS', sign: 'DOSA', colour: 0xc8452f, what: 'Dosa roll', kind: 'wrap', ask: 'A masala roll, please.', cost: 10 },
   ],
   night: [
-    { name: 'HALAL BROTHERS', sign: 'HALAL', colour: 0xf2b21c, what: 'Combo platter, white sauce', cost: 10, food: 60 },
-    { name: 'EL REY TACOS', sign: 'TACOS', colour: 0x2f8f4a, what: 'Three tacos', cost: 9, food: 45 },
+    { name: 'HALAL BROTHERS', sign: 'HALAL', colour: 0xf2b21c, what: 'Lamb wrap, white sauce', kind: 'wrap', ask: 'Lamb wrap. Extra white sauce.', cost: 10 },
+    { name: 'EL REY TACOS', sign: 'TACOS', colour: 0x2f8f4a, what: 'Taco, carnitas', kind: 'taco', ask: 'One carnitas.', cost: 4 },
   ],
 };
 
@@ -500,13 +523,23 @@ export class Routines {
   }
 
   // E at a cart
+  // the cart he is standing at
+  #stall() {
+    const { pos } = this.game.player;
+    return this.all.find((o) => o.thing instanceof Cart && Math.hypot(o.thing.front.x - pos.x, o.thing.front.z - pos.z) < 2.2);
+  }
+  words() { const stall = this.#stall(); return stall ? `E   ${stall.thing.menu.what}, $${stall.thing.menu.cost}` : ''; }
+
   use() {
     const g = this.game, p = g.player;
     if (p.car) return false;
-    const stall = this.all.find((o) => o.thing instanceof Cart && Math.hypot(o.thing.front.x - p.pos.x, o.thing.front.z - p.pos.z) < 2.2);
+    const stall = this.#stall();
     if (!stall) return false;
-    const { what, cost, food, name } = stall.thing.menu;
-    g.town.bite(cost, food, `${what} from ${name}`);
+    const { menu, vendor, front } = stall.thing;
+    if (vendor.deed) g.hud.toast('He is serving someone. Yours next');
+    else if (!vendor.alive || vendor.ragdoll || vendor.state !== 'walk') g.hud.toast('Nobody is serving');
+    else if (g.money < menu.cost) g.hud.toast('Not enough money');
+    else g.doing.buy(vendor, { kind: menu.kind, what: menu.what, cost: menu.cost, ask: menu.ask }, { stand: front });
     return true;
   }
 }

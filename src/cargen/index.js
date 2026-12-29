@@ -2,9 +2,10 @@
 // model's meshes, and the car editor's options.
 import * as THREE from 'three';
 import { buildCar } from './build.js';
+import { CABS } from './cabs.js';
 import { FLEET, MODELS } from './models.js';
 
-export { BRANDS, FLEET, MODELS } from './models.js';
+export { BRANDS, FLEET, HIRE, MODELS } from './models.js';
 
 const PARTS = ['paint', 'paint2', 'glass', 'detail', 'badge'];
 
@@ -36,6 +37,7 @@ varying vec3 vCarW;
 varying vec3 vCarL;
 float ch(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 float mirrored(vec3 away, float rough) {
+  if (town < 0.0) return 1.0;                // in the game the light knows what stands there: shade.js
   float soft = 0.03 + rough * 0.5;
   float street = smoothstep(-0.02 - soft, 0.02 + soft * 0.4, away.y);
   // the roofs over the street, as seen that way round from here
@@ -183,6 +185,7 @@ export class CarWorks {
       const near = buildCar(id, MODELS[id], { livery, lite: this.lite });
       near.far = buildCar(id, MODELS[id], { livery, far: true });
       near.badges = new THREE.MeshStandardMaterial({ map: near.sheet, transparent: true, roughness: 0.3, metalness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 });
+      if (near.sheet.userData.lit) Object.assign(near.badges, { emissiveMap: near.sheet.userData.lit, emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.7 });
       near.shade = new THREE.MeshBasicMaterial({ map: near.shadow.texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, opacity: 0.9 });
       return near;
     });
@@ -196,7 +199,7 @@ export class CarWorks {
     return {
       paint_color: hex, finish: metallic ? 'metallic' : 'stock', rim_color: 'stock', window_tint: 0.7,
       stripes: model.stripes ? 'double' : 'none', stripe_color: 'white', spoiler: model.spoiler || 'none', black_spoiler: false,
-      roof_accessory: spec.livery === 'taxi' ? 'taxi_sign' : spec.livery === 'police' || spec.livery === 'ambulance' ? 'police_lightbar' : 'none',
+      roof_accessory: CABS[spec.livery]?.sign ? 'taxi_sign' : spec.livery === 'police' || spec.livery === 'ambulance' ? 'police_lightbar' : 'none',
     };
   }
 
@@ -221,6 +224,8 @@ export class CarWorks {
     const driver = mesh(t.driver, 'detail', body, false);
     driver.visible = false;
     body.add(bolted);
+    const helm = t.helm ? mesh(t.helm, 'detail', body, false) : null;
+    if (helm) { helm.position.fromArray(t.seats.wheel); helm.visible = false; }
     const pivots = t.wheels.map((w) => {
       const pivot = new THREE.Group();
       pivot.name = `pivot_${w.name}`;
@@ -239,7 +244,7 @@ export class CarWorks {
     shade.userData.shadow = true;
     hull.add(near, far);                    // what rolls over when the car does
     group.add(hull, shade);
-    const rig = { kind, group, t, hull, near, far, body, bolted, driver, meshes, pivots, shade, leaves: {}, split: false, config: null, lamps: {}, lampKey: '' };
+    const rig = { kind, group, t, hull, near, far, body, bolted, driver, helm, meshes, pivots, shade, leaves: {}, split: false, config: null, lamps: {}, lampKey: '' };
     this.customize(rig, { ...this.stock(kind, Array.isArray(how) ? how : null), ...(Array.isArray(how) ? {} : how) });
     return rig;
   }
@@ -355,6 +360,9 @@ export function swingDoor(works, rig, open, name = 'door') {
   else if (rig.t.scissor && (name === 'door' || name === 'door1')) {
     // up and a little out, about the front hinge
     leaf.group.rotation.set(open * 1.1, 0, (name === 'door' ? -1 : 1) * open * 0.16);
+  } else if (rig.t.parting && (name === 'door' || name === 'door1')) {       // slides forward, as the one behind it slides back
+    const [x, y, z] = rig.t.leaves[name].hinge, out = Math.min(1, open * 5);
+    leaf.group.position.set(x + (name === 'door' ? 1 : -1) * 0.1 * out, y, z + Math.max(0, open - 0.12) / 0.88 * rig.t.parting);
   } else if (rig.t.slides && (name === 'door2' || name === 'door3')) {
     const [x, y, z] = rig.t.leaves[name].hinge, out = Math.min(1, open * 5);
     leaf.group.position.set(x + (name === 'door2' ? 1 : -1) * 0.1 * out, y, z - Math.max(0, open - 0.12) / 0.88 * rig.t.slides);

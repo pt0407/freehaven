@@ -6,8 +6,8 @@ import { nursery, WIND } from './trees.js';
 import { lie } from './land.js';
 
 const CHUNK = 96, REACH = 1050, REAL = 82, STEP = 8.6, MOST = 56000, EACH = 230, SOLID = 46;
-const MAPLE = 0, SPRUCE = 1, PALM = 2, OAK = 3, BIRCH = 4, PINE = 5, LIVEOAK = 6, LOBLOLLY = 7, CYPRESS = 8;
-const TALLER = [1, 1, 1, 1, 1, 1, 1.12, 1.6, 1.45], SHADE = [1, 1.75, 1.1, 1, 1, 1.5, 1.05, 1.35, 1.1], KINDS = TALLER.length;
+const MAPLE = 0, SPRUCE = 1, PALM = 2, OAK = 3, BIRCH = 4, PINE = 5, LIVEOAK = 6, LOBLOLLY = 7, CYPRESS = 8, SABAL = 9, ROYAL = 10, COCONUT = 11, MANGROVE = 12, CITRUS = 13;
+const TALLER = [1, 1, 1, 1, 1, 1, 1.12, 1.6, 1.45, 0.76, 1.25, 0.95, 0.5, 0.36], SHADE = [1, 1.75, 1.1, 1, 1, 1.5, 1.05, 1.35, 1.1, 1.15, 1.1, 1.1, 1.15, 1.05], SET = { [LIVEOAK]: 1.1, [SABAL]: 1.15, [ROYAL]: 1.8, [COCONUT]: 1.35 }, KINDS = TALLER.length;
 const h = (i, j, s) => { const v = Math.sin(i * 127.1 + j * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
 
 export class Woods {
@@ -16,7 +16,7 @@ export class Woods {
     this.scene = scene; this.world = world;
     this.squares = new Map(); this.chunks = new Map(); this.free = []; this.top = 0;
     this.at = new THREE.Vector3(1e9, 0, 0); this.eye = { value: new THREE.Vector3() };
-    const { maple, spruce, oak, birch, pine, liveoak, loblolly, cypress } = nursery(), models = [maple, spruce, palm, oak, birch, pine, liveoak, loblolly, cypress];
+    const { maple, spruce, oak, birch, pine, liveoak, loblolly, cypress, sabal, royal, coconut, mangrove, citrus } = nursery(), models = [maple, spruce, palm, oak, birch, pine, liveoak, loblolly, cypress, sabal, royal, coconut, mangrove, citrus];
     this.kinds = models.map((model, k) => {
       const parts = [], box = new THREE.Box3();
       model.updateMatrixWorld(true);
@@ -100,16 +100,16 @@ vec3 transformed = vec3(spot.x + toward.y * position.x * wides[int(sort.x)] * ta
   #grow(k, i, j, square) {
     const { tile, woods, planted } = square, list = [], n = tile.grid - 1, wide = Math.sqrt(woods.length), climate = tile.climate || { pine: 0.2, spruce: 0.5, birch: 0.1, palm: 0 };
     const y = (x, z) => { const c = Math.min(n - 0.001, (x - tile.x0) / tile.size * n), r = Math.min(n - 0.001, (z - tile.z0) / tile.size * n); return lie(tile.heights, tile.grid, c, r); };
-    const { south } = climate, kind = (p, own) => { if (south) { const a = own ? south.own : south.cyp, b = a + (own ? south.ownlob : south.lob), c = b + (own ? 0 : south.live); if (p < c) return p < a ? (own ? LIVEOAK : CYPRESS) : p < b ? LOBLOLLY : LIVEOAK; p = Math.min(0.999, h(Math.round(p * 1e6), 3, 5)); } if (p > 1 - (own ? climate.palm : climate.wild ?? 0)) return PALM; if (p < climate.pine) return p < climate.pine * climate.spruce ? SPRUCE : PINE; const q = Math.floor(p * 977) % 10; return q < climate.birch * 10 ? BIRCH : q % 2 ? MAPLE : OAK; }, roads = this.world.fleet?.nav || this.nav;
+    const { south, mix } = climate, kind = (p, own) => { if (mix) { for (const [k, s] of own ? mix.own : mix.wild) if ((p -= s) < 0) return k; return (own ? mix.own : mix.wild)[0][0]; } if (south) { const a = own ? south.own : south.cyp, b = a + (own ? south.ownlob : south.lob), c = b + (own ? 0 : south.live); if (p < c) return p < a ? (own ? LIVEOAK : CYPRESS) : p < b ? LOBLOLLY : LIVEOAK; p = Math.min(0.999, h(Math.round(p * 1e6), 3, 5)); } if (p > 1 - (own ? climate.palm : climate.wild ?? 0)) return PALM; if (p < climate.pine) return p < climate.pine * climate.spruce ? SPRUCE : PINE; const q = Math.floor(p * 977) % 10; return q < climate.birch * 10 ? BIRCH : q % 2 ? MAPLE : OAK; }, roads = this.world.fleet?.nav || this.nav;
     for (let a = 0; a < CHUNK / STEP; a++) for (let b = 0; b < CHUNK / STEP; b++) {
       const gi = i * 12 + a, gj = j * 12 + b, x = i * CHUNK + (a + 0.1 + 0.8 * h(gi, gj, 1)) * STEP, z = j * CHUNK + (b + 0.1 + 0.8 * h(gi, gj, 2)) * STEP;
       if (x >= tile.x0 + tile.size || z >= tile.z0 + tile.size || x < tile.x0 || z < tile.z0) continue;
       const thick = woods[Math.min(wide - 1, Math.floor((z - tile.z0) / tile.size * wide)) * wide + Math.min(wide - 1, Math.floor((x - tile.x0) / tile.size * wide))] / 255;
       if (h(gi, gj, 3) > thick * 1.05 - 0.04) continue;
-      const which = kind(h(gi >> 2, gj >> 2, 5) * 0.6 + h(gi, gj, 4) * 0.4);
-      list.push([x, z, y(x, z), which, (9 + 8 * h(gi, gj, 6)) * TALLER[which], h(gi, gj, 7)]);
+      const yy = y(x, z), which = mix?.tide && yy < 1.05 ? MANGROVE : kind(h(gi >> 2, gj >> 2, 5) * 0.6 + h(gi, gj, 4) * 0.4);
+      list.push([x, z, yy, which, (9 + 8 * h(gi, gj, 6)) * TALLER[which], h(gi, gj, 7)]);
     }
-    for (const [x, z, yy, size] of planted.get(k) || []) { const p = h(Math.round(x), Math.round(z), 8), which = size > 10 ? Math.floor(size / 10) - 1 : kind(p, true); list.push([x, z, yy, which, 8.5 * (size > 10 ? size % 10 * (0.88 + 0.24 * p) * (which === LIVEOAK ? 1.1 : 1) : size * TALLER[which]), h(Math.round(z), Math.round(x), 9), size > 10 ? 0.7 : 2.4]); }      // over ten: an orchard's, and the tens say which tree
+    for (const [x, z, yy, size] of planted.get(k) || []) { const p = h(Math.round(x), Math.round(z), 8), which = size > 10 ? Math.floor(size / 10) - 1 : kind(p, true); list.push([x, z, yy, which, 8.5 * (size > 10 ? size % 10 * (0.88 + 0.24 * p) * (SET[which] || 1) : size * TALLER[which]), h(Math.round(z), Math.round(x), 9), size > 10 ? 0.7 : 2.4]); }      // over ten: an orchard's, and the tens say which tree
     // nothing grows in the road or through a roof
     const kept = [];
     for (const t of list) { const near = roads?.around(t[0], t[1], 16) || []; if (near.some((e) => this.#off(e, t[0], t[1]) < e.width / 2 + (t[6] ?? 2.4))) continue; if (this.homes?.covers(t[0], t[1])) continue; kept.push(t); }
@@ -147,7 +147,7 @@ vec3 transformed = vec3(spot.x + toward.y * position.x * wides[int(sort.x)] * ta
     if (gone.length) world.dropSegments(gone);
     for (const list of lists) for (const [d, t] of list) {
       if (d > SOLID || had.has(t)) continue;
-      const r = t[4] * (t[3] === PALM ? 0.014 : 0.019), k = t[2] + 6;
+      const r = t[4] * (t[3] === PALM || (t[3] >= SABAL && t[3] < MANGROVE) ? 0.014 : 0.019), k = t[2] + 6;
       had.set(t, [world.addWall(t[0] - r, t[1] - r, t[0] + r, t[1] + r, k), world.addWall(t[0] - r, t[1] + r, t[0] + r, t[1] - r, k)]);
     }
   }

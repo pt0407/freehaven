@@ -30,6 +30,8 @@ export function lie(heights, grid, c, r) {
   const e = heights[k + grid + 1]; return e + (d - e) * (1 - u) + (b - e) * (1 - v);
 }
 
+// how clear and green the sea is: over the sand of the far south, and off the panhandle. In metres
+export const tropic = (x, z) => (x > -1000000 && x < -250000 ? Math.max(step(1070000, 1240000, z), 0.85 * step(-625000, -690000, x) * step(905000, 935000, z)) : 0);
 export function noise(x, z, s = 0) {
   const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j;
   const a = u * u * u * (u * (u * 6 - 15) + 10), b = v * v * v * (v * (v * 6 - 15) + 10);
@@ -57,6 +59,34 @@ export class Lines {
   near(x, z) { return this.at.get(Math.floor(x / this.cell) * 65536 + Math.floor(z / this.cell)); }
 }
 
+// lines with the ground on their right: how many kilometres on that side of the nearest one a
+// spot is, less than nothing on the other. For a shore, or the edge of a piece of country
+export class Rings {
+  constructor(lists, reach = 7) {
+    this.lines = new Lines(6); this.closed = lists.filter((l) => l.closed).map((l) => l.pts); this.whole = new Map();
+    for (const { pts, closed } of lists) {
+      const n = pts.length, m = closed ? n : n - 1, face = (i) => { const a = pts[(i + n) % n], b = pts[(i + 1 + n) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(a[1] - b[1]) / l, (b[0] - a[0]) / l]; };
+      for (let i = 0; i < m; i++) { const a = pts[i], b = pts[(i + 1) % n], f = face(i), p = closed || i ? face(i - 1) : f, q = closed || i < m - 1 ? face(i + 1) : f; this.lines.add(a[0], a[1], b[0], b[1], reach, [f, [f[0] + p[0], f[1] + p[1]], [f[0] + q[0], f[1] + q[1]]]); }
+    }
+  }
+
+  // null where none is near
+  at(x, z) {
+    const near = this.lines.near(x, z); if (!near) return null;
+    let far = 1e9, side = 1;
+    for (const s of near) { const k = clamp(((x - s.ax) * s.dx + (z - s.az) * s.dz) / s.l2, 0, 1), u = x - s.ax - s.dx * k, v = z - s.az - s.dz * k, d = u * u + v * v; if (d < far) { far = d; const f = s.about[k === 0 ? 1 : k === 1 ? 2 : 0]; side = u * f[0] + v * f[1] < 0 ? -1 : 1; } }
+    return Math.sqrt(far) * side;
+  }
+
+  // the same for closed ones, and 99 deep inside
+  within(x, z) {
+    const d = this.at(x, z); if (d != null) return d;
+    const k = Math.floor(x / 6) * 65536 + Math.floor(z / 6); let v = this.whole.get(k);
+    if (v == null) { v = -99; for (const ring of this.closed) { let hit = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ax, az] = ring[i], [bx, bz] = ring[j]; if ((az > z) !== (bz > z) && x < ax + ((z - az) / (bz - az)) * (bx - ax)) hit = !hit; } if (hit) v = 99; } this.whole.set(k, v); }
+    return v;
+  }
+}
+
 // how far a spot is read from where it lies, so that what was drawn with a ruler
 // wanders: the land, and the rivers. The baking tool undoes it where it must be exact
 const DRIFT = [0, 0];
@@ -75,21 +105,27 @@ const TAPS = [0, 0, 0, 0, 0, 0];
 const PAD = 4;              // kilometres to a square of the index of levelled ground
 export class Land {
   // `sheet` is the baked Int16Array, LAYERS numbers a cell. `isles` lie off a shore with
-  // marsh behind them, `swamps` stand in their own water and `domes` are bare rock
-  constructor(sheet, { rivers = [], peaks = [], lakes = [], isles = [], swamps = [], domes = [] } = {}) {
+  // marsh behind them (or a `bay`, or they are a `key`: coral, no higher than a man), `swamps`
+  // stand in their own water and `domes` are bare rock. `shores` are drawn to the metre where
+  // the sheet is too coarse, `glades` a plain of sawgrass under a hand of water: [ring, its
+  // level at the top and the bottom], and `ponds` small round lakes: x, z, radius, level
+  constructor(sheet, { rivers = [], peaks = [], lakes = [], isles = [], swamps = [], domes = [], shores = [], glades = null, ponds = [] } = {}) {
     this.sheet = sheet;
     this.lakes = lakes;
     this.peaks = peaks;
     this.isles = isles; this.swamps = swamps; this.domes = domes;
-    this.shore = isles.reduce((b, { a, b: c, half }) => [Math.min(b[0], a[0] - half - 14, c[0] - half - 14), Math.min(b[1], a[1] - 8, c[1] - 8), Math.max(b[2], a[0] + half + 3, c[0] + half + 3), Math.max(b[3], a[1] + 8, c[1] + 8)], [1e9, 1e9, -1e9, -1e9]);
+    this.near = new Map(); for (const i of isles) { const reach = i.half ? i.half + 14 : i.reach, { a, b } = i, c = 6; for (let m = Math.floor((Math.min(a[0], b[0]) - reach) / c); m <= Math.floor((Math.max(a[0], b[0]) + reach) / c); m++) for (let n = Math.floor((Math.min(a[1], b[1]) - reach) / c); n <= Math.floor((Math.max(a[1], b[1]) + reach) / c); n++) { const k = m * 65536 + n; if (!this.near.has(k)) this.near.set(k, []); this.near.get(k).push(i); } }
+    this.shores = shores.length ? new Rings(shores, 7.5) : null;
+    this.glades = glades && { ring: new Rings([{ pts: glades.ring, closed: true }], 3), top: Math.min(...glades.ring.map((p) => p[1])), foot: Math.max(...glades.ring.map((p) => p[1])), level: glades.level };
+    this.pools = new Map(); for (const p of ponds) for (let i = Math.floor((p[0] - p[2] - 0.6) / PAD); i <= Math.floor((p[0] + p[2] + 0.6) / PAD); i++) for (let j = Math.floor((p[1] - p[2] - 0.6) / PAD); j <= Math.floor((p[1] + p[2] + 0.6) / PAD); j++) { const k = i * 8192 + j; if (!this.pools.has(k)) this.pools.set(k, []); this.pools.get(k).push(p); }
     this.rivers = new Lines(12);
     for (const r of rivers) {
       let run = 0, all = 0;
       for (let i = 1; i < r.pts.length; i++) all += Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]);
       for (let i = 1; i < r.pts.length; i++) {
         const [a, b] = [r.pts[i - 1], r.pts[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        const wide = (s) => (r.from ? r.from + (r.w - r.from) * (s / all) ** 1.1 : (0.08 + 0.92 * (s / all) ** 1.3) * r.w) / 1000, l0 = r.lake?.[i - 1] || 0, l1 = r.lake?.[i] || 0;
-        this.rivers.add(a[0], a[1], b[0], b[1], 7 + Math.max(l0, l1), { r, w0: l0 || wide(run), w1: l1 || wide(run + len), y0: r.y?.[i - 1] ?? 0, y1: r.y?.[i] ?? 0, lake: l0 && l1 ? 1 : 0 });
+        const wide = (s) => (r.from ? r.from + (r.w - r.from) * (s / all) ** 1.1 : (0.08 + 0.92 * (s / all) ** 1.3) * r.w) / 1000, l0 = r.lake?.[i - 1] || 0, l1 = r.lake?.[i] || 0, m0 = r.wide?.[i - 1], m1 = r.wide?.[i];
+        this.rivers.add(a[0], a[1], b[0], b[1], 7 + Math.max(l0, l1, m0 || 0, m1 || 0), { r, w0: l0 || m0 || wide(run), w1: l1 || m1 || wide(run + len), y0: r.y?.[i - 1] ?? 0, y1: r.y?.[i] ?? 0, lake: l0 && l1 ? 1 : 0 });
         run += len;
       }
     }
@@ -99,7 +135,8 @@ export class Land {
   level(sights) {
     this.pads = new Map();
     for (const s of sights) {
-      const kx = s.x / 1000, kz = s.z / 1000, r = (Math.hypot(s.w, s.d) / 2 + LEVEL + s.ease) / 1000;
+      if (s.sea) continue; const kx = s.x / 1000, kz = s.z / 1000, r = (Math.hypot(s.w, s.d) / 2 + LEVEL + s.ease) / 1000;
+      if (!s.over) for (const [k, list] of this.pools) if (list.some((p) => Math.hypot(p[0] - kx, p[1] - kz) < p[2] + r)) this.pools.set(k, list.filter((p) => Math.hypot(p[0] - kx, p[1] - kz) >= p[2] + r));
       for (let i = Math.floor((kx - r) / PAD); i <= Math.floor((kx + r) / PAD); i++) for (let j = Math.floor((kz - r) / PAD); j <= Math.floor((kz + r) / PAD); j++) { const k = i * 8192 + j; if (!this.pads.has(k)) this.pads.set(k, []); this.pads.get(k).push(s); }
     }
     return this;
@@ -131,12 +168,13 @@ export class Land {
     const wx = DRIFT[0] * free + noise(kx / 0.7, kz / 0.7, 4) * 0.12;
     const wz = DRIFT[1] * free + noise(kx / 0.7, kz / 0.7, 8) * 0.12;
     const t = this.#read(kx + wx, kz + wz, TAPS);
-    const sea = t[0] / 100, lake = t[1] / 100, base = t[2], amp = Math.max(0, t[3]), flat = clamp(t[5] / 1000, 0, 1);
-    out.wet = clamp(t[4] / 1000, 0, 1); out.amp = amp; out.sea = sea; out.flat = flat; out.marsh = 0; out.bare = 0; out.bog = 0;
+    let sea = t[0] / 100; const lake = t[1] / 100, base = t[2], amp = Math.max(0, t[3]), calm = clamp(-t[3] / 1000, 0, 1), flat = clamp(t[5] / 1000, 0, 1);
+    out.wet = clamp(t[4] / 1000, 0, 1); out.amp = amp; out.sea = sea; out.flat = flat; out.marsh = 0; out.bare = 0; out.bog = 0; out.grove = 0; out.wood = 0;
+    const exact = this.shores?.at(kx + noise(kx / 2.6, kz / 2.6, 71) * 0.24 + noise(kx / 0.5, kz / 0.5, 72) * 0.05, kz + noise(kx / 2.6, kz / 2.6, 73) * 0.24 + noise(kx / 0.5, kz / 0.5, 74) * 0.05); if (exact != null) { sea = mix(sea, exact, step(7, 4.5, Math.abs(exact))); out.sea = sea; }
     const inland = step(0.2, 18, sea), wild = 1 - flat * 0.96;
-    let y = mix(3.2 + Math.min(4, Math.max(0, sea) * 5), Math.max(6, base), step(0.4, 26, sea));
+    let y = mix(3.2 + Math.min(4, Math.max(0, sea) * 5), Math.max(6 - 3.4 * calm, base), step(0.4, 26, sea));
     // country that rolls, then hills, then mountains
-    y += (noise(kx / 7, kz / 7, 11) * 26 + noise(kx / 2.2, kz / 2.2, 12) * 11 + noise(kx / 0.6, kz / 0.6, 13) * 2.6) * inland * wild * (0.35 + 0.65 * step(20, 200, base + amp));
+    y += (noise(kx / 7, kz / 7, 11) * 26 + noise(kx / 2.2, kz / 2.2, 12) * 11 + noise(kx / 0.6, kz / 0.6, 13) * 2.6) * inland * wild * (0.35 + 0.65 * step(20, 200, base + amp)) * (1 - 0.93 * calm);
     if (amp > 4) {
       const a = ridge(kx / 21, kz / 21, 21), b = ridge(kx / 8.3 + 3, kz / 8.3, 22), c = ridge(kx / 3.1, kz / 3.1 + 9, 23), e = ridge(kx / 1.15, kz / 1.15, 24), f = noise(kx / 0.4, kz / 0.4, 25);
       const m = a * 0.42 + a * b * 0.4 + b * c * 0.2 + c * e * 0.09 + f * 0.012;
@@ -162,6 +200,18 @@ export class Land {
       if (k > 0.6 && y < level) water = level;
       out.bog = k * step(level + 0.5, level + 0.05, y);
     }
+    if (this.glades) {
+      const g = this.glades, k = step(-0.7, 0.7, g.ring.within(kx + noise(kx / 3.4, kz / 3.4, 75) * 1.3, kz + noise(kx / 3.4, kz / 3.4, 76) * 1.3));
+      // a river fifty miles wide and up to the knee: ridges of sawgrass and sloughs of open
+      // water, drawn out the way it flows, and islands of trees shaped like drops
+      if (k) {
+        const level = mix(g.level[0], g.level[1], clamp((kz - g.top) / (g.foot - g.top), 0, 1)), slough = step(0.2, 0.36, noise(kx / 0.3, kz / 1.15, 77) + 0.3 * noise(kx / 0.09, kz / 0.3, 78)), isle = Math.max(step(0.3, 0.44, noise(kx / 0.42, kz / 0.95, 79) + 0.22 * noise(kx / 0.12, kz / 0.16, 80)), step(0.5, 0.6, noise(kx / 0.11, kz / 0.2, 83)));
+        y = mix(y, level + 0.1 - 0.7 * slough * (1 - isle) + 0.95 * isle, k); out.wet = mix(out.wet, 0.97, k);
+        out.grove = k * isle; out.marsh = k * (1 - isle) * (1 - slough); if (k > 0.5 && y < level) water = level;
+      }
+    }
+    const pools = this.pools.size ? this.pools.get(Math.floor(kx / PAD) * 8192 + Math.floor(kz / PAD)) : null;
+    if (pools) for (const [px, pz, r, level] of pools) { const d = Math.hypot(kx - px, kz - pz) - r * (1 + 0.24 * noise(kx / r / 0.9, kz / r / 0.9, 83)); if (d < 0.32) { y = d < 0 ? level - 0.35 - Math.min(5, -d * 26) : mix(level + 0.3, y, step(-0.02, 0.32, d)); if (d < 0) { water = level; river = true; } } }
     // rivers run in their valleys
     const near = this.rivers.near(kx, kz);
     if (near) {
@@ -178,7 +228,7 @@ export class Land {
       // a drowned valley: coves up every creek, and nothing round it lower than the water
       if (about.lake) { half *= 1 + 0.7 * noise(kx / 1.9, kz / 1.9, 45); const arm = Math.abs(noise(kx / 2.3, kz / 2.3, 46)); if (far > half && far < half + 2.4) half = Math.max(half, far - 0.02 + (0.07 * (1 - (far - half) / 2.4) - arm) * 2.2); y = Math.max(y, mix(level + 0.8, y, step(half + 0.3, half + valley * 2, far))); }
       if (far < half + valley) {
-        y = mix(Math.min(y, level + 1.4), y, step(half, half + valley, far));
+        y = mix(Math.min(y, level + (about.r.bank || 1.4)), y, step(half, half + valley, far));
         // the tide comes up the rivers, and its grass stands along both banks
         if (level < 0.8 && !about.lake && far < half + 0.3) tidal = step(half + 0.3, half + 0.17, far + noise(kx / 0.35, kz / 0.35, 51) * 0.07);
         if (far < half + 0.02) { y = Math.min(y, level - 5 * step(half + 0.02, half * 0.5, far)); water = level; river = true; }
@@ -190,8 +240,9 @@ export class Land {
       if (lake > -0.02) water = level;
     }
     if (sea < 0.03) { y = Math.min(y, 1.5 + (sea - 0.03) * 60, 0.4 + sea * 30 - 0.2); if (y < 0) water = 0; y = Math.max(y, -60); }
-    if (sea < 0.4 && !river && kx > this.shore[0] && kx < this.shore[2] && kz > this.shore[1] && kz < this.shore[3]) { y = this.#coast(kx, kz, sea, y, out); water = y < 0 ? 0 : null; }
-    if (tidal && !river && y > 0 && y < 2 && kx > this.shore[0] && kx < this.shore[2] && kz > this.shore[1] && kz < this.shore[3]) out.marsh = Math.max(out.marsh, tidal * step(2, 1.75, y));
+    const isles = sea < 3.2 ? this.near.get(Math.floor(kx / 6) * 65536 + Math.floor(kz / 6)) : null;
+    if (isles && !river) { const mud = isles.some((i) => i.sort === 'mangrove'), salty = isles.some((i) => !i.sort); if (sea < 0.4 || mud || !salty) { y = this.#coast(kx, kz, sea, y, out, isles, exact == null); if (y < 0) water = 0; else if (sea < 0.4 || water === 0) water = null; } }
+    if (tidal && !river && y > 0 && y < 2 && isles) out.marsh = Math.max(out.marsh, tidal * step(2, 1.75, y));
     const pads = this.pads?.get(Math.floor(kx / PAD) * 8192 + Math.floor(kz / PAD));
     if (pads) for (const s of pads) { const d = outside(s, x, z) - LEVEL; if (d < s.ease) { y = mix(s.y, y, step(0, s.ease, d)); if (d < 0) { water = null; out.marsh = out.bog = out.bare = 0; } } }
     out.y = y; out.water = water != null && y < water ? water : null;
@@ -200,24 +251,37 @@ export class Land {
 
   // a shore with islands before it: beach and dunes to seaward, and between them and
   // the mainland grass that the tide floods, cut by winding creeks
-  #coast(kx, kz, sea, y, out) {
-    let edge = 1e9, front = false, behind = false;
-    for (const { a, b, half } of this.isles) {
+  #coast(kx, kz, sea, y, out, isles, rough) {
+    let edge = 1e9, front = false, behind = 0, key = false, swamp = 0, salt = false, floor = -60;
+    for (const { a, b, half, sort, reach } of isles) {
       const dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz), t = ((kx - a[0]) * dx + (kz - a[1]) * dz) / (l * l), k = clamp(t, 0, 1), d = Math.hypot(kx - a[0] - dx * k, kz - a[1] - dz * k);
+      // a shore that is grass or mangrove, with no islands before it
+      if (!half) { if (sort === 'mangrove') swamp = Math.max(swamp, step(reach, reach * 0.7, d)); else if (d < reach && !behind && sea > -1.1 - 0.9 * noise(kx / 2.7, kz / 2.7, 55)) behind = 1; floor = Math.max(floor, -1.6 - 9 * step(reach * 0.6, reach, d) + Math.min(0, sea + 1.5) * 1.6 - 50 * step(reach, reach * 1.6, d)); continue; }
+      if (!sort) salt = true;
       // to the left, going south, is the open sea
-      const out1 = ((kx - a[0]) * dz - (kz - a[1]) * dx) / l > 0, e = d - half * (0.86 + 0.28 * noise(kx / 1.4, kz / 1.4, 47));
-      if (e < edge) { edge = e; front = out1; }
-      if (!out1 && d < 13 && t * l > -0.6 && (t - 1) * l < 0.6) behind = true;
+      const wide = ((kx - a[0]) * dz - (kz - a[1]) * dx) / l, out1 = wide > 0, e = d - half * (0.86 + 0.28 * noise(kx / 1.4, kz / 1.4, 47));
+      if (e < edge) { edge = e; front = out1; key = sort === 'key'; }
+      // a lagoon over sand and turtle grass behind it, nowhere deeper than a house; to seaward it shelves
+      if (sort) floor = Math.max(floor, mix(-2.6 - noise(kx / 0.9, kz / 0.9, 54) * 1.1 - 58 * step(8.5, 13.5, d), -0.15 - Math.max(0, e) * (sort === 'key' ? 2.2 : 5), step(-0.7, 0.9, wide))); else if (!out1 && d < 13 && t * l > -0.6 && (t - 1) * l < 0.6) behind = 1;
     }
     if (edge < 0) {
-      const inland = -edge; out.sea = front ? inland : inland + 0.75; out.amp = 0; out.wet = 0.8;
+      const inland = -edge; out.sea = front && !key ? inland : inland + 0.75; out.amp = 0; out.wet = 0.8;
+      if (key) { const wild = noise(kx / 0.6, kz / 0.6, 52); out.grove = step(0.16, 0.07, inland) * step(-0.15, 0.1, wild); out.wood = step(0.1, 0.24, inland) * (0.25 + 0.6 * step(-0.3, 0.2, noise(kx / 0.33, kz / 0.33, 56))); return Math.min(0.35 + inland * 13, 2.7 + noise(kx / 0.7, kz / 0.7, 50) * 0.8 * step(0.2, 0.7, inland)); }
       return Math.min(front ? 0.1 + inland * 11 : 0.5 + inland * 16, 4.4 + noise(kx / 0.5, kz / 0.5, 50) * 1.6 * step(0.3, 0.9, inland));
     }
-    if (sea < 0.02 && (behind || sea > -0.7)) {
+    // mangroves on their roots, cut up by creeks, and out from the shore in ten thousand islands
+    if (swamp && sea > -4) {
+      const creek = Math.min(Math.abs(noise(kx / 1.7, kz / 1.7, 48)) * 1.7, Math.abs(noise(kx / 0.5, kz / 0.5, 49)) * 0.5 + 0.03), wide = step(0.1, 0.045, creek), land = step(-0.1, 0.12, sea + noise(kx / 1.1, kz / 1.1, 53) * 2.4 * step(0.4, -0.2, sea) - 0.9 * step(-1, -4, sea)), k = swamp * step(3.1, 2.3, sea) * land * (1 - wide);
+      if (sea > 0.4) { const low = mix(y, mix(0.45, -1.7, wide), swamp * step(3.1, 2.3, sea)); if (k > 0.3) { out.grove = k; out.marsh = 0; } return low; }
+      if (k > 0.3) { out.grove = k; return 0.45 + noise(kx / 0.2, kz / 0.2, 38) * 0.1; }
+      return Math.max(Math.min(y, -0.5), -2.4 - noise(kx / 0.8, kz / 0.8, 54) * 0.8);
+    }
+    if (behind === 1 && sea < 0.02 || (sea < 0.02 && sea > -0.7 && !behind && salt && rough)) {
       const creek = Math.min(Math.abs(noise(kx / 1.9, kz / 1.9, 48)) * 1.9, Math.abs(noise(kx / 0.62, kz / 0.62, 49)) * 0.62 + 0.012), wide = step(0.075, 0.03, creek);
       out.marsh = 1 - wide;
       return mix(0.5 + noise(kx / 0.2, kz / 0.2, 38) * 0.12, -2.4, wide);
     }
+    if (floor > -60) { if (sea > 0) out.sea = Math.max(sea, mix(0.75, sea, step(7, 9, edge))); return sea < 0.03 ? Math.max(y, floor) : y; }
     return sea < 0.03 ? Math.max(y, -0.15 - edge * 5) : y;
   }
 
@@ -279,7 +343,9 @@ export function ground(x, z, a, steep, out = []) {
 // how thick the woods are, 0 to 1
 export function woods(x, z, a, steep) {
   const kx = x / 1000, kz = z / 1000, warm = warmth(z, a.y);
-  if (a.water != null || a.y < 2.5 || warm < 0.03 || a.marsh > 0.3) return 0;
+  if (a.grove > 0.3 && a.y > 0.1) return clamp(a.grove * 1.1, 0, 1);
+  if (a.wood > 0.05 && a.water == null) return clamp(a.wood, 0, 1) * (1 - a.flat * 0.8) * (1 - (a.bare || 0));      // the low woods of a coral island
+  if (a.water != null || a.y < (z > 1e6 && x > -1e6 && x < -3e5 ? 1.5 : 2.5) || warm < 0.03 || a.marsh > 0.3) return 0;
   const patch = noise(kx / 3.4, kz / 3.4, 81) * 0.55 + noise(kx / 0.8, kz / 0.8, 82) * 0.35;
   return clamp(step(0.36, 0.72, a.wet + patch * 0.32 + a.amp / 2600) * (0.35 + 0.65 * step(-0.35, 0.25, patch + a.amp / 700)), 0, 1) * step(0.95, 0.7, steep) * step(0.03, 0.09, warm) * (1 - a.flat * 0.8) * (1 - (a.bare || 0));
 }

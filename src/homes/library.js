@@ -7,7 +7,7 @@ const pick = (range, r) => (Array.isArray(range) ? range[0] + (range[1] - range[
 export const DRIVE = 7;        // metres from a front wall to the pavement
 export const REGIONS = { NY: 'east', MA: 'east', NE: 'east', CT: 'east', NJ: 'east', PA: 'east', VA: 'east', GA: 'south', NC: 'south', TN: 'south', AL: 'south', LA: 'south', FL: 'sun', IL: 'midwest', OH: 'midwest', MI: 'midwest', WI: 'midwest', MN: 'midwest', MO: 'midwest', KS: 'midwest', TX: 'sun', CO: 'west', MT: 'west', OR: 'west', WA: 'west', CA: 'sun', NV: 'sun' };
 
-const LIKE = { georgia: 'south', lowcountry: 'south', highland: 'south' };
+const LIKE = { georgia: 'south', lowcountry: 'south', highland: 'south', northflorida: 'south', florida: 'sun', keys: 'sun' };
 
 export class Library {
   constructor(recipes) {
@@ -45,7 +45,7 @@ export class Library {
   // the colours one particular copy wears: siding, then which roof and trim
   colours(model, r) {
     const R = this.recipes, w = model.recipe.wall, list = model.recipe.dye || (w === 'brick' ? R.brick : w === 'stucco' ? R.stucco : w === 'log' ? [[132, 96, 66], [112, 82, 60], [146, 112, 82]] : R.siding);
-    const roofs = model.roof.clay ? R.clay : R.roofs;
+    const roofs = model.recipe.tiles || (model.roof.clay ? R.clay : R.roofs);
     return { wall: list[Math.floor(r * list.length) % list.length], roof: roofs[Math.floor(r * 7919) % roofs.length], accent: (model.recipe.accents || R.accents)[Math.floor(r * 104729) % (model.recipe.accents || R.accents).length] };
   }
 }

@@ -265,7 +265,9 @@ export class Boroughs {
       return { ...record, tower: b.height > 30, walls: b.height > 30 ? b.ring.map(() => ({ street: true, trades: [] })) : [] };
     });
     yield;
-    return yield* new Buildings(here, records, places, this.night, true).work;
+    const made = new Buildings(here, records, places, this.night, true), plans = yield* made.work;
+    cell.fronts = { shops: made.shops, doors: plans.filter((q) => q.door).map((q) => q.door) };       // the ways in: branch.js
+    return plans;
   }
 
   // plans the square and has a worker make it
@@ -301,6 +303,7 @@ export class Boroughs {
     if (cell.made?.length) { this.dressing.addItems(`street:${cell.k}`, cell.made); cell.made = null; }
     cell.signs = job.sign;
     this.#mark(cell, order.plans.length ? 255 : 0);
+    this.onRaise?.(cell);
     return true;
   }
 
@@ -638,6 +641,7 @@ export class Boroughs {
       this.jobs.splice(this.jobs.indexOf(job), 1);
     }
     if (!cell.meshes) return;
+    this.onDrop?.(cell);
     this.dressing?.removeSquare(`street:${cell.k}`);
     this.world.lights?.drop(cell.k);
     this.#dispose(cell.meshes, cell.signs);

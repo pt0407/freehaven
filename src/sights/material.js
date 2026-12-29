@@ -15,9 +15,9 @@ export function sightMaterial(night) {
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, { paintMap: { value: paint }, reliefMap: { value: relief }, tile: { value: TILE }, night, clock: CLOCK, flood: FLOOD });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 face;\nattribute vec4 more;\nvarying vec2 vFace;\nvarying float vKind;\nvarying vec2 vMore;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 face;\nattribute vec4 more;\nvarying vec2 vFace;\nvarying float vKind;\nvarying vec3 vMore;')
       .replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb = color.rgb * color.rgb;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFace = face; vKind = floor(color.a * 255.0 + 0.5); vMore = more.xy;');
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFace = face; vKind = floor(color.a * 255.0 + 0.5); vMore = more.xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform mediump sampler2DArray paintMap;
@@ -26,7 +26,7 @@ uniform float tile[${TILE.length}];
 uniform float night, clock, flood;
 varying vec2 vFace;
 varying float vKind;
-varying vec2 vMore;
+varying vec3 vMore;
 float rough_ = 0.85, metal_ = 0.0, grit = 0.0, gritScale = 1.0, waves = 0.0, tilt = 0.0;
 int gritLayer = 5;
 vec3 glow_ = vec3(0.0);
@@ -155,7 +155,7 @@ float roughnessFactor = rough_ < 0.0 ? gritty.a : rough_;`)
   }
 }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += glow_;')
-      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= vMore.x; reflectedLight.indirectSpecular *= vMore.x * vMore.x;');
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n// farther off than shadows reach, a floor with a roof over it would lie in the sun\nif (vMore.z > 0.5) { float roofed = 1.0 - smoothstep(38.0, 62.0, length(vViewPosition)); reflectedLight.directDiffuse *= roofed; reflectedLight.directSpecular *= roofed; reflectedLight.indirectDiffuse *= vec3(1.16, 1.0, 0.82); }\nreflectedLight.indirectDiffuse *= vMore.x; reflectedLight.indirectSpecular *= vMore.x * vMore.x;');
   };
   m.customProgramCacheKey = () => 'sights';
   return m;

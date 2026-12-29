@@ -39,7 +39,8 @@ export function headed(road, k) {
 
 export class Decks {
   // [road, length, how many stations, then for each its height in cm * 256 + how far up it is, or -1]
-  constructor(list = new Int32Array(0)) {
+  constructor(list = new Int32Array(0), spans = []) {
+    this.spans = spans;                   // the great bridges
     this.of = new Map();
     for (let i = 0; i < list.length;) { const n = list[i + 2]; this.of.set(list[i] * 4096 + list[i + 1], list.subarray(i + 3, i + 3 + n)); i += 3 + n; }
   }

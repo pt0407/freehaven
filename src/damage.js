@@ -126,7 +126,7 @@ export class Damage {
     const list = Object.values(rig.meshes).filter((m) => m.visible).map((mesh) => ({ mesh, at: null }));
     for (const leaf of Object.values(rig.leaves)) {
       if (leaf.gone) continue;
-      for (const mesh of leaf.group.children) list.push({ mesh, at: leaf.group.position });
+      for (const mesh of leaf.group.children) if (mesh.userData.part) list.push({ mesh, at: leaf.group.position });
     }
     for (const { mesh } of list) {
       if (mesh.userData.own) continue;
@@ -168,6 +168,8 @@ export class Damage {
     if (broke) this.shards(at, Math.min(30, broke));
     this.chunks(car, at, Math.min(7, Math.floor(impact / 4)));
 
+    if (point.z > 0) this.game.bullets.crash(car, impact);
+
     const front = point.z > car.halfL - 0.8, rear = point.z < -car.halfL + 0.8;
     const side = Math.sign(point.x) || 1;
     if (front && impact > 11) this.loosen(car, 'hood', impact > 23);
@@ -204,6 +206,7 @@ export class Damage {
     // turn it about its own middle, not about its hinge
     const box = new THREE.Box3();
     for (const mesh of group.children) {
+      if (!mesh.userData.part) continue;
       mesh.geometry.computeBoundingBox();
       box.union(mesh.geometry.boundingBox);
     }

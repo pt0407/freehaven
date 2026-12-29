@@ -86,12 +86,15 @@ export function* capitolBuilding(k, { gold = '#d9a531', figure = '#d9b15a' } = {
   k.skin(Array.from({ length: 8 }, (_, i) => circle(0, 0, 6.6 * Math.cos(i / 7 * 1.5), 40).map(([a, b]) => [a, 30 + 6 * Math.sin(i / 7 * 1.5), b])), '#8fa9b8', K.PLAIN, { closed: true, toward: [0, 30, 0], inward: true }); k.lathe(0, 0, [[7.38, 12.4], [7.1, 12.8], [7.1, 13.3], [7.38, 13.5]].reverse(), 40, gold, K.GOLD);
   for (const y of [0, 6]) for (let q = 0; q < 12; q++) { const t = (q + 0.5) / 12 * TAU, u = Math.cos(t) * 8.3, v = Math.sin(t) * 8.3; k.lathe(u, v, [[0.52, y], [0.52, y + 0.3], [0.38, y + 0.45], [0.33, y + 5], [0.5, y + 5.4], [0.5, y + 5.7]], 14, '#b9a58c', K.STONE); if (!y) k.post(u, v, 0.5, 5.6); }
   for (let q = 0; q < 40; q++) { const [a, b] = well[q], [c, d] = well[(q + 1) % 40]; k.beam([a, 7.05, b], [c, 7.05, d], 0.14, 0.1, '#6b4a2b', K.PLAIN); k.rod([a, 6, b], [a, 6.95, b], 0.04, gold, 5, K.GOLD); }
-  for (const s of [-1, 1]) { k.steps(s * 11, 9.4, s * 22, 9.4, 3.4, 0, 6, white, K.STONE); k.cone(0, 0, 0.02, 0.02, 14, 20, 4, gold, K.GOLD); for (const v of [-4, 4]) { k.box(s * 18, v, 0.9, 0.9, 0, 1.1, white, K.STONE); k.lathe(s * 18, v, [[0.18, 1.1], [0.3, 1.35], [0.27, 1.55], [0.1, 1.68], [0.18, 1.8], [0.19, 2], [0.08, 2.14]], 12, '#5a4636', K.PANEL); k.post(s * 18, v, 0.5, 2); } }
+  for (const s of [-1, 1]) { k.steps(s * 11, 9.4, s * 22, 9.4, 3.4, 0, 6, white, K.STONE); k.cone(0, 0, 0.02, 0.02, 14, 20, 4, gold, K.GOLD); for (const v of [-4, 4]) { k.item('bust', s * 18, v, -s * Math.PI / 2, { seed: (v > 0 ? 1 : 0) + (s > 0 ? 2 : 0), far: true, k: 1.15 }); k.item('bust', s * 21.6, v * 2.7, v > 0 ? Math.PI : 0, { seed: 3 + (v > 0 ? 1 : 0), far: true, k: 1.15 }); } }
   for (let q = 0; q < 6; q++) { const t = q / 6 * TAU; k.cone(Math.cos(t) * 1.3, Math.sin(t) * 1.3, 0.16, 0.16, 12.2, 12.8, 8, '#ffe7b4', K.LAMP); } k.lathe(0, 0, [[1.5, 12.1], [1.6, 12.2], [0.2, 13.4], [0.05, 18]], 20, gold, K.GOLD);
   k.floors.push({ u0: -w, u1: w, v0: -13.2, v1: 13.2, at: (u, v, y) => (y > 4.6 && Math.hypot(u, v) > 7.4 && !(Math.abs(u) > 11 && Math.abs(u) < 21.6 && v > 7.7 && v < 11.1) ? 6 : null) });
   for (const [[a, b], [c, d]] of [[[-w, -13.4], [w, -13.4]], [[-w, 13.4], [w, 13.4]]]) k.wall([a, b], [c, d], 24);
   for (const e of [-1, 1]) for (const [v0, v1] of [[-13.5, -6.6], [-4.4, -1.1], [1.1, 4.4], [6.6, 13.5]]) k.wall([e * w, v0], [e * w, v1], 24);
   for (const s of [-1, 1]) { k.solid(rect(0, s * (L / 2 - 9), D, 18), 24); k.solid(rect(0, s * 23, D * 0.72, 19), 24); }
+  // flags of every county, glass cases, benches, a desk to ask at, a guard's gate inside each door
+  for (const s of [-1, 1]) { for (const e of [-1, 1]) { k.item('flagstand', s * 5.6, e * 11.9, e > 0 ? Math.PI : 0, { words: '3', far: true, seed: 1 }); k.item('showcase', s * 13, e * 12.4, e > 0 ? Math.PI : 0, { words: '2 0.7', seed: e + 2 }); k.item('pew', s * 24, e * 12.6, e > 0 ? Math.PI : 0, { words: '2.6', seed: 2 }); k.item('ropeposts', s * 2.4, e * 6.9, 0, { words: '3' }); } if (w > 24) k.item('security', s * (w - 6), 2.2 * s, s * Math.PI / 2, { far: true }); k.item('indoorpalm', s * (w - 3), 11, 0, { words: '3.4', far: true, seed: 1 }); k.item('indoorpalm', s * (w - 3), -11, 0, { words: '3', far: true, seed: 2 }); }
+  k.item('infodesk', 11.4, -6, 0, { far: true }); k.item('leaflets', 13.6, -8, 0, {});
   k.leave(); yield;
 }
 

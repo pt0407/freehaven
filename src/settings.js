@@ -29,11 +29,11 @@ export const PRESETS = {
 // [name, the key the game is written for, what it does, group]
 export const ACTIONS = [
   ['forward', 'KeyW', 'Forward / accelerate', 'Moving'], ['back', 'KeyS', 'Back / brake', 'Moving'], ['left', 'KeyA', 'Left', 'Moving'], ['right', 'KeyD', 'Right', 'Moving'],
-  ['sprint', 'ShiftLeft', 'Run', 'Moving'], ['jump', 'Space', 'Jump / handbrake', 'Moving'], ['jog', 'AltLeft', 'Jog (or walk)', 'Moving'],
-  ['crouch', 'KeyC', 'Crouch · car editor', 'Moving'], ['roll', 'KeyX', 'Combat roll · second car feature', 'Moving'],
+  ['sprint', 'ShiftLeft', 'Run', 'Moving'], ['jump', 'Space', 'Jump, vault, climb · handbrake', 'Moving'], ['jog', 'AltLeft', 'Jog (or walk)', 'Moving'],
+  ['crouch', 'KeyC', 'Crouch, slide when running · car editor', 'Moving'], ['roll', 'KeyX', 'Combat roll · second car feature', 'Moving'],
   ['use', 'KeyE', 'Use, get in, pick up', 'Doing'], ['phone', 'KeyO', 'Phone', 'Doing'], ['map', 'KeyM', 'Big map', 'Doing'], ['bag', 'KeyI', 'Bag', 'Doing'],
   ['treat', 'KeyH', 'Treat wounds · horn', 'Doing'], ['eat', 'KeyG', 'Eat or drink · carry a body', 'Doing'], ['grab', 'KeyF', 'Grab, drag, throw · car feature', 'Doing'],
-  ['mask', 'KeyN', 'Bandana', 'Doing'], ['hands', 'KeyB', 'Hands up', 'Doing'], ['car', 'KeyP', 'Have your car brought', 'Doing'], ['wait', 'KeyT', 'Wait three hours', 'Doing'],
+  ['mask', 'KeyN', 'Bandana', 'Doing'], ['hands', 'KeyB', 'Hands up', 'Doing'], ['car', 'KeyP', 'Have your car brought', 'Doing'], ['lights', 'KeyL', 'Headlights', 'Doing'], ['hail', 'KeyY', 'Wave down a cab', 'Doing'], ['wait', 'KeyT', 'Wait three hours', 'Doing'],
   ['wheel', 'Tab', 'Weapon wheel (hold)', 'Weapons'], ['reload', 'KeyR', 'Reload', 'Weapons'], ['aim', 'KeyQ', 'Aim down the sights', 'Weapons'], ['last', 'KeyZ', 'Last weapon', 'Weapons'],
   ['view', 'KeyV', 'First / third person', 'Game'], ['ultra', 'KeyU', 'Ultra graphics', 'Game'], ['sound', 'KeyK', 'Sound on / off', 'Game'], ['fps', 'F3', 'Frame rate', 'Game'],
   ['skip', 'Enter', 'Skip a line of talk', 'Game'], ['skipAll', 'Backspace', 'Skip the ride', 'Game'],
@@ -101,12 +101,15 @@ class Settings {
   keyName(code) { return NAMES[code] || code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num '); }
 
   // on-screen hints name the keys he has chosen
+  // the key that does what `def` does unless it has been changed
+  name(def) { const a = ACTIONS.find((x) => x[1] === def); return a ? this.keyName(this.key(a[0])) : this.keyName(def); }
+
   hint(text) {
     if (!text || !this.table.size) return text;
     const named = (def) => { const a = ACTIONS.find((x) => x[1] === def); return a ? this.keyName(this.key(a[0])) : this.keyName(def); };
     return String(text)
       .replace(/\bW A S D\b/g, ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(named).join(' '))
-      .replace(/(^|[\s·.?!])([BCEFGHIMNOPQRTUVXZ])(?=\s{2,}| to | beside )/g, (all, lead, letter) => lead + named(`Key${letter}`));
+      .replace(/(^|[\s·.?!])([BCEFGHILMNOPQRTUVXYZ])(?=\s{2,}| to | beside )/g, (all, lead, letter) => lead + named(`Key${letter}`));
   }
 }
 

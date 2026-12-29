@@ -86,6 +86,7 @@ export class Police {
   #reset() {
     this.level = 0;
     this.heat = 0;
+    this.rap = {};           // how many times he did what, for the charge sheet
     this.state = 'none';
     this.file = null;        // what has been reported
     this.known = new THREE.Vector3();
@@ -152,6 +153,8 @@ export class Police {
   offence(kind, { at = null, victim = null } = {}) {
     const g = this.game, spec = CRIMES[kind], p = g.player;
     if (!spec || p.dead) return;
+    // stopping a thief is not an assault
+    if (victim?.outlaw && kind === 'assault') return;
     if (g.run) { g.run.crime(kind); return; }
     if (g.story?.fighting || (g.jobs.job?.id === 'crew' && kind === 'shots')) return;
     const where = (at || p.at).clone();
@@ -337,6 +340,7 @@ export class Police {
       this.headlines.unshift({ words: spec.words[0].toUpperCase() + spec.words.slice(1), where: g.streets?.at(at.x, at.z) || '', at: g.clock.text(), about: who });
       this.headlines.length = Math.min(this.headlines.length, 8);
       this.heat += spec.heat;
+      this.rap[kind] = (this.rap[kind] || 0) + 1;
       let earned = 1;
       while (earned < TOP && this.heat >= LADDER[earned + 1]) earned++;
       this.level = clamp(Math.max(spec.stars, earned, this.level), 1, TOP);
@@ -536,7 +540,7 @@ export class Police {
     }
     this.contact = this.near !== null;
     this.#hot(dt);
-    if (!this.level) { g.sound.wail(0); return; }
+    if (!this.level) { g.sound.wail(this.elsewhere || 0); return; }
     const at = player.at;
 
     let nearest = 1e9;
@@ -733,7 +737,7 @@ export class Police {
         [tx, tz] = path[0];
       }
       const turn = wrap(Math.atan2(tx - car.pos.x, tz - car.pos.z) - car.yaw);
-      const steer = clamp(-turn * 2.2, -1, 1);
+      const steer = Math.abs(turn) > 1.1 ? -Math.sign(turn) : car.chassis.wheel(-2 * Math.sin(turn) / Math.max(4, Math.hypot(tx - car.pos.x, tz - car.pos.z)), car.speed);
       const top = chasing ? 17 + this.level * 3 : away ? 13 : this.state === 'reported' && flat(car.pos, this.known) > this.radius + 25 ? 19 : 8;
       let throttle = car.speed < top * clamp(1.15 - Math.abs(turn), 0.35, 1) ? 1 : Math.abs(turn) > 0.7 && car.speed > 14 ? -1 : 0;
       // pull up alongside someone on foot or stopped, rather than ploughing in

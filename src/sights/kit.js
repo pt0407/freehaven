@@ -3,6 +3,8 @@
 // streets). Every corner carries what it is made of and how far along and up its
 // face it is, and material.js draws the brick, glass or turf from that, so each
 // landmark is one mesh however much there is on it.
+import { Panes, frame } from '../bldgen/soup.js';
+import { TRADES } from '../glimpse/list.js';
 import * as THREE from 'three';
 import { M } from '../bldgen/layers.js';
 import { trace } from './letters.js';
@@ -43,8 +45,8 @@ export class Kit {
     this.pieces = []; this.made = 0; this.inside = false;
     // for what is made next: how much of the sky reaches it (1 outdoors), and how brightly it is lit from below at night
     // (`glow` may be a function of the spot). `hall`: behind its glass is one great lit room, not many small ones
-    this.shade = 1; this.glow = 0; this.hall = site.model !== 'tower';
-    this.walls = []; this.floors = []; this.items = []; this.texts = []; this.moving = []; this.lights = []; this.cars = []; this.hooks = []; this.strolls = []; this.rails = [];
+    this.set = null; this.shade = 1; this.glow = 0; this.hall = site.model !== 'tower';
+    this.walls = []; this.floors = []; this.items = []; this.texts = []; this.moving = []; this.lights = []; this.cars = []; this.hooks = []; this.strolls = []; this.rails = []; this.panes = new Panes();
   }
 
   #clear(room) {
@@ -55,21 +57,38 @@ export class Kit {
   // itself. `inside`: only seen by whoever is at the door or through it
   cut(inside = this.inside) { if (!this.index.n) return; this.made += this.index.n / 3; this.pieces.push({ geometry: this.geometry(), inside }); this.#clear(24000); }
   // what is made from here on is indoors, `shade` of the sky reaching it; or it is not
-  enter(shade = 0.3) { this.cut(); this.inside = true; this.shade = shade; }
-  leave() { this.cut(); this.inside = false; this.shade = 1; }
+  // `roof`: whether what is drawn from here on is under one, and out of the sun
+  enter(shade = 0.3, roof = true) { this.cut(); this.inside = true; this.shade = shade; this.roofed = roof; }
+  leave() { this.cut(); this.inside = false; this.shade = 1; this.roofed = false; }
 
   get triangles() { return this.made + this.index.n / 3; }
+
+  // what `make` puts down goes at (u, v), turned so that its south faces `yaw`, and `y` up. One can hold another
+  at(u, v, yaw, make, y = 0) {
+    const was = this.set, [x, up, z] = this.#to(u, y, v), a = (was?.yaw || 0) + yaw;
+    this.set = { u: x, v: z, y: up, yaw: a, c: Math.cos(a), s: Math.sin(a) };
+    try { return make(this); } finally { this.set = was; }
+  }
+  #to(u, y, v) { const t = this.set; return t ? [t.u + u * t.c + v * t.s, y + t.y, t.v - u * t.s + v * t.c] : [u, y, v]; }
+  #wall(a, b, top) { const p = this.#to(a[0], top, a[1]), q = this.#to(b[0], top, b[1]); this.walls.push(p[0], p[2], q[0], q[2], p[1]); }
+  // a floor to stand on, `at` telling its height at a spot of its own box, or null
+  #floor(u0, u1, v0, v1, at) {
+    const t = this.set; if (!t) { this.floors.push({ u0, u1, v0, v1, at }); return; }
+    const cs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => this.#to(u, 0, v)), us = cs.map((c) => c[0]), vs = cs.map((c) => c[2]);
+    this.floors.push({ u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs), at: (x, z, y) => { const a = x - t.u, b = z - t.v, u = a * t.c - b * t.s, v = a * t.s + b * t.c; if (u < u0 || u > u1 || v < v0 || v > v1) return null; const h = at(u, v, y == null ? y : y - t.y); return h == null ? null : h + t.y; } });
+  }
 
   // ---- triangles ----
 
   #corner(p, n, colour, kind, f) {
-    const { pos, nor, col, face, more } = this, t = tone(colour), i = pos.n / 3;
+    const { pos, nor, col, face, more, set } = this, t = tone(colour), i = pos.n / 3, lit = typeof this.glow === 'function' ? this.glow(p) : this.glow;
+    if (set) { p = [set.u + p[0] * set.c + p[2] * set.s, p[1] + set.y, set.v - p[0] * set.s + p[2] * set.c]; n = [n[0] * set.c + n[2] * set.s, n[1], n[2] * set.c - n[0] * set.s]; }
     pos.room(3); nor.room(4); col.room(4); face.room(2); more.room(4);
     pos.a[pos.n++] = p[0]; pos.a[pos.n++] = p[1]; pos.a[pos.n++] = p[2];
     nor.a[nor.n++] = Math.round(n[0] * 127); nor.a[nor.n++] = Math.round(n[1] * 127); nor.a[nor.n++] = Math.round(n[2] * 127); nor.n++;
     col.a[col.n++] = t[0]; col.a[col.n++] = t[1]; col.a[col.n++] = t[2]; col.a[col.n++] = kind;
     face.a[face.n++] = f[0]; face.a[face.n++] = f[1];
-    more.a[more.n++] = this.shade * 255; more.a[more.n++] = Math.max(typeof this.glow === 'function' ? this.glow(p) : this.glow, this.hall && kind === K.GLASS ? 0.8 : 0) * 255; more.n += 2;
+    more.a[more.n++] = this.shade * 255; more.a[more.n++] = Math.max(lit, this.hall && kind === K.GLASS ? 0.8 : 0) * 255; more.a[more.n++] = this.roofed ? 255 : 0; more.n++;
     return i;
   }
 
@@ -90,7 +109,7 @@ export class Kit {
   sheet(ps, colour, kind, fs, back = colour) { const [a, b, c] = ps, n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])]; this.poly(ps, colour, kind, n, fs); this.poly(ps, back, kind, n.map((v) => -v), fs); }
 
   flat(ring, y, colour, kind = K.PLAIN, up = 1, holes = []) {
-    const outer = ccw(ring).map((p) => new THREE.Vector2(p[0], p[1])), inner = holes.map((h) => ccw(h).reverse().map((p) => new THREE.Vector2(p[0], p[1]))), all = [...outer, ...inner.flat()];
+    const outer = ccw(ring).map((p) => new THREE.Vector2(p[0], p[1])), inner = holes.map((h) => [...ccw(h)].reverse().map((p) => new THREE.Vector2(p[0], p[1]))), all = [...outer, ...inner.flat()];
     for (const t of THREE.ShapeUtils.triangulateShape(outer, inner)) this.poly(t.map((i) => [all[i].x, y, all[i].y]), colour, kind, [0, up, 0]);
   }
 
@@ -114,7 +133,7 @@ export class Kit {
   // turned by `a`
   bar(u, v, w, d, a, y0, y1, colour, kind = K.PLAIN, extra) { this.prism(spin(rect(u, v, w, d), a, u, v), y0, y1, colour, kind, extra); }
   // a ledge standing proud of an outline
-  band(ring, y0, y1, reach, colour, kind = K.PLAIN) { const out = grow(ring, reach); this.prism(out, y0, y1, colour, kind); this.flat(out, y0, colour, kind, -1); }
+  band(ring, y0, y1, reach, colour, kind = K.PLAIN, { hollow = false, ...top } = {}) { const out = grow(ring, reach); this.prism(out, y0, y1, colour, kind, hollow ? { roof: null } : top); if (hollow) this.flat(out, y1, colour, kind, 1, [ring]); this.flat(out, y0, colour, kind, -1, hollow ? [ring] : []); }
   cone(u, v, r0, r1, y0, y1, n, colour, kind = K.PLAIN, roof = colour) { this.prism(circle(u, v, r0, n), y0, y1, colour, kind, { top: circle(u, v, Math.max(0.02, r1), n), roof: r1 > 0.03 ? roof : null, soft: n > 7 }); }
   // turned on a lathe: [radius, height] from the bottom up. Smooth where the line bends gently
   lathe(u, v, line, n, colour, kind = K.PLAIN, from = 0, sweep = TAU) {
@@ -176,27 +195,52 @@ export class Kit {
     if (this.far) { this.bar((u0 + u1) / 2, (v0 + v1) / 2, l, wide, a, y0 - 0.4, (y0 + y1) / 2, colour, kind); return; }
     for (let i = 0; i < n; i++) { const s = (i + 0.5) / n, from = i / n, mid = (from + 1) / 2; this.bar(u0 + du * mid, v0 + dv * mid, l * (1 - from), wide, a, y0 + (y1 - y0) * i / n - (i ? 0 : 0.4), y0 + (y1 - y0) * (i + 1) / n, colour, kind); void s; }
     const c = Math.cos(a), s = Math.sin(a);
-    this.floors.push({ u0: Math.min(u0, u1) - wide, u1: Math.max(u0, u1) + wide, v0: Math.min(v0, v1) - wide, v1: Math.max(v0, v1) + wide, at: (u, v) => { const x = (u - u0) * c + (v - v0) * s, z = (v - v0) * c - (u - u0) * s; return x < 0 || x > l || Math.abs(z) > wide / 2 ? null : y0 + (y1 - y0) * x / l; } });
+    this.#floor(Math.min(u0, u1) - wide, Math.max(u0, u1) + wide, Math.min(v0, v1) - wide, Math.max(v0, v1) + wide, (u, v) => { const x = (u - u0) * c + (v - v0) * s, z = (v - v0) * c - (u - u0) * s; return x < 0 || x > l || Math.abs(z) > wide / 2 ? null : y0 + (y1 - y0) * x / l; });
   }
 
   // ---- what it does ----
 
   // walls people and cars run into, up to `top` over its ground. `gaps`: which sides are open
-  solid(ring, top, gaps = null, base = 0) { for (let i = 0; i < ring.length; i++) if (!gaps?.(i)) { const a = ring[i], b = ring[(i + 1) % ring.length]; this.walls.push(a[0], a[1], b[0], b[1], top); } void base; }
+  solid(ring, top, gaps = null, base = 0) { for (let i = 0; i < ring.length; i++) if (!gaps?.(i)) this.#wall(ring[i], ring[(i + 1) % ring.length], top); void base; }
   // where people walk: a line of spots on the ground
-  stroll(...line) { if (!this.far) this.strolls.push(line); }
+  stroll(...line) { if (!this.far) this.strolls.push(this.set ? line.map(([u, v, ...more]) => { const p = this.#to(u, 0, v); return [p[0], p[2], ...more]; }) : line); }
   // a rail upstairs: nothing to whoever walks under it
-  rail(a, b, y) { this.rails.push(a[0], a[1], b[0], b[1], y + 1.1, y - 0.4); }
-  wall(a, b, top) { this.walls.push(a[0], a[1], b[0], b[1], top); }
+  rail(a, b, y) { const p = this.#to(a[0], y, a[1]), q = this.#to(b[0], y, b[1]); this.rails.push(p[0], p[2], q[0], q[2], p[1] + 1.1, p[1] - 0.4); }
+  wall(a, b, top) { this.#wall(a, b, top); }
   post(u, v, r, top) { this.solid(circle(u, v, r, 6), top); }
   // ground over the ground: a terrace, a stage, a pool's edge
-  deck(u, v, w, d, y) { this.floors.push({ u0: u - w / 2, u1: u + w / 2, v0: v - d / 2, v1: v + d / 2, at: () => y }); }
+  deck(u, v, w, d, y) { this.#floor(u - w / 2, u + w / 2, v - d / 2, v + d / 2, () => y); }
   // the forge's own things: benches, lamps, flags (forge/kinds). `yaw` 0 looks south
-  item(kind, u, v, yaw = 0, more = {}) { if (!this.far) this.items.push({ kind, u, v, yaw, y: 0, ...more }); }
+  // a shop with glass to its front and a furnished room behind it (glimpse/): from
+  // its left end to its right as seen from outside, along u or v. `trade` as in TRADES
+  front(u0, v0, u1, v1, { y = 0, h = 2.9, top = 3.8, trade = 'shop', name = '', colour = '#2b3a44', frame: rim = '#22262a', seed = 1, layer = null, use = 1, ink = '#ffffff', tall = null } = {}) {
+    if (this.far) return;
+    const f = frame([u1, v1], [u0, v0]), L = f.len, along = Math.abs(f.tx) > 0.5, fits = TRADES[trade] || TRADES.shop, rooms = Math.max(1, Math.round(L / (use === 3 ? 9 : 6.2))), n = Math.max(rooms, Math.round(L / 1.6)), way = Math.floor(n / 2), was = this.glow, o = this.#to(f.ox, 0, f.oz), t = this.set, hung = t ? { ox: o[0], oz: o[2], tx: f.tx * t.c + f.tz * t.s, tz: f.tz * t.c - f.tx * t.s, nx: f.nx * t.c + f.nz * t.s, nz: f.nz * t.c - f.nx * t.s, len: f.len } : f, up = o[1];
+    const slab = (a, b, y0, y1, d0, d1, c, kind = K.PANEL, o) => { const m = (a + b) / 2, d = (d0 + d1) / 2, u = f.ox + f.tx * m + f.nx * d, v = f.oz + f.tz * m + f.nz * d; this.box(u, v, along ? b - a : d1 - d0, along ? d1 - d0 : b - a, y + y0, y + y1, c, kind, { under: true, ...o }); };
+    for (let i = 0; i < n; i++) {
+      const a = i * L / n, b = a + L / n, door = i === way && use !== 3, room = Math.min(rooms - 1, Math.floor((i + 0.5) / n * rooms)), low = door ? 0.06 : 0.32;
+      this.panes.add(hung, a, b, up + y + low, up + y + h, 0.02, low, tall ?? h + 0.35, seed * 31 + room, use, { u0: room * L / rooms, u1: (room + 1) * L / rooms, layer: layer ?? fits[(seed + room) % fits.length] });
+      if (!door) slab(a, b, 0, 0.32, -0.04, 0.07, colour); else { slab(a + 0.06, b - 0.06, 1, 1.05, 0.03, 0.1, '#c9ccca', K.METAL); slab(a, a + 0.1, 0, h, 0, 0.09, rim, K.METAL); }
+      slab(a - 0.03, a + 0.03, 0, h, 0, 0.07, rim, K.METAL);
+    }
+    for (const u of [0, L]) slab(u - 0.12, u + 0.12, 0, top, -0.05, 0.12, colour); slab(0, L, h, top, -0.05, 0.16, colour);
+    if (name) { const m = L / 2; this.sign(name, f.ox + f.tx * m + f.nx * 0.19, y + h + (top - h) * 0.14, f.oz + f.tz * m + f.nz * 0.19, Math.atan2(f.nx, f.nz), Math.min(L * 0.9, name.length * (top - h) * 0.62), (top - h) * 0.72, { ink, lit: 1.2, day: 0.5 }); }
+    this.glow = was;
+  }
+  // glass alone, in a wall from left to right as seen from outside, with a furnished room behind it.
+  // `use`: 0 a home, 1 a shop, 2 an office, 3 a lobby, 4 stained glass
+  pane(u0, v0, u1, v1, y0, y1, { trade = 'flat', use = 0, seed = 1, floor = y0 - 0.8, tall = null, out = 0.02 } = {}) {
+    if (this.far) return;
+    const fits = TRADES[trade] || TRADES.flat, a = this.#to(u1, y0, v1), b = this.#to(u0, y0, v0), f = frame([a[0], a[2]], [b[0], b[2]]), up = a[1] - y0;
+    this.panes.add(f, 0, f.len, y0 + up, y1 + up, out, y0 - floor, tall ?? y1 - floor + 0.5, seed, use, { u0: -0.6, u1: f.len + 0.6, layer: fits[seed % fits.length] });
+  }
+  // a floor of any shape: `at(u, v)` is its height there, or null
+  floor(u0, u1, v0, v1, at) { this.#floor(u0, u1, v0, v1, at); }
+  item(kind, u, v, yaw = 0, more = {}) { if (this.far) return; const p = this.#to(u, more.y || 0, v); this.items.push({ kind, ...more, u: p[0], v: p[2], y: p[1], yaw: yaw + (this.set?.yaw || 0) }); }
   // a car left in a bay, nose along `yaw`
-  car(u, v, yaw) { if (!this.far) this.cars.push([u, v, yaw]); }
+  car(u, v, yaw) { if (this.far) return; const p = this.#to(u, 0, v); this.cars.push([p[0], p[2], yaw + (this.set?.yaw || 0)]); }
   // painted letters on a board, a wall or a screen: signs.js. `yaw` 0 looks south
-  sign(text, u, y, v, yaw, w, h, about = {}) { if (!this.far || about.far) this.texts.push({ text, u, y, v, yaw, w, h, ...about }); }
+  sign(text, u, y, v, yaw, w, h, about = {}) { if (this.far && !about.far) return; const p = this.#to(u, y, v); this.texts.push({ text, w, h, ...about, u: p[0], y: p[1], v: p[2], yaw: yaw + (this.set?.yaw || 0) }); }
   // letters with a thickness, `high` metres tall (letters.js). `lean`: metres out for each metre up
   letters(text, u, y, v, yaw, high, colour, { deep = 0.5, kind = K.LAMP, lean = 0, side = '#8a8d90', face, spread = 1 } = {}) {
     const { shapes, wide } = trace(text, face), c = Math.cos(yaw), s = Math.sin(yaw), W = wide * high * spread;
@@ -207,6 +251,13 @@ export class Kit {
       if (!this.far) for (const r of [shape, ...holes]) r.forEach((p, i) => { const e = r[(i + 1) % r.length], dx = e.x - p.x, dy = e.y - p.y; this.poly([at(p, 0), at(e, 0), at(e, deep), at(p, deep)], side, K.METAL, [dy * c, -dx, -dy * s]); });
     }
     return W;
+  }
+
+  // letters painted on the ground, `high` metres tall and no wider than `most`, to be read by whoever looks from the side `yaw` faces
+  lay(text, u, v, yaw, high, colour, y, most = 1e9) {
+    if (this.far) return;
+    const { shapes, wide } = trace(text), h = Math.min(high, most / wide), c = Math.cos(yaw), s = Math.sin(yaw);
+    for (const { shape, holes } of shapes) { const all = [...shape, ...holes.flat()].map((p) => { const x = (p.x - wide / 2) * h, z = (0.5 - p.y) * h; return [u + x * c + z * s, y, v - x * s + z * c]; }); for (const t of THREE.ShapeUtils.triangulateShape(shape, holes)) this.poly(t.map((i) => all[i]), colour, K.PLAIN, [0, 1, 0]); }
   }
 
   // ---- whole pieces that many of them share ----
@@ -223,7 +274,7 @@ export class Kit {
     if (this.far) return;
     const p = plan(this.site), made = { grass: K.LAWN, lawn: K.LAWN, paved: K.PAVERS, stone: K.PAVERS, asphalt: K.ASPHALT, runway: K.LANE, apron: K.LANE, concrete: K.CONCRETE, water: K.WATER, sand: K.CLAY2, clay: K.CLAY2, gravel: K.CLAY2, turf: K.TURF }, hue = (k) => tint[k] || SURFACE[k] || PAINT[k];
     this.ground(hue(p.base), made[p.base], holes);
-    p.areas.forEach((a, i) => { if (!skip.includes(a.kind)) this.flat(a.ring, 0.062 + i * 0.002, hue(a.kind), made[a.kind]); });
+    p.areas.forEach((a, i) => { if (a.lot) this.lot(...a.lot, 0.062 + i * 0.002); else if (!skip.includes(a.kind)) this.flat(a.ring, 0.062 + i * 0.002, hue(a.kind), made[a.kind]); });
     p.paths.forEach((a, i) => { if (!skip.includes(a.kind)) this.strip(a.line, a.wide, 0.09 + i * 0.003, hue(a.kind), made[a.kind]); });
   }
   // a flat ribbon along a line
@@ -254,7 +305,7 @@ export class Kit {
   }
   // something that moves: made in its own measure, `copies` of it set by `pose(i, matrix, how far)`,
   // where how far (0 to 1, or an angle) is what index.js keeps under `key`
-  part(make, about = {}) { const p = new Kit(this.site, this.far); p.shade = this.shade; make(p); this.moving.push({ kit: p, copies: 1, key: 'turn', pose: (i, m) => m.identity(), ...about }); }
+  part(make, about = {}) { const p = new Kit(this.site, this.far); p.shade = this.shade; make(p); const t = this.set, own = { kit: p, copies: 1, key: 'turn', pose: (i, m) => m.identity(), ...about }, { pose } = own; if (t) { const put = new THREE.Matrix4().makeRotationY(t.yaw).setPosition(t.u, t.y, t.v); own.pose = (i, m, at) => { pose(i, m, at); m.premultiply(put); }; } this.moving.push(own); }
 
   geometry() {
     const g = new THREE.BufferGeometry(), n = this.pos.n / 3, set = (name, c, size, norm) => g.setAttribute(name, new THREE.BufferAttribute(c.a.slice(0, c.n), size, norm));

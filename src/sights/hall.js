@@ -1,6 +1,7 @@
 // A convention centre: three great halls side by side under white trusses hung
 // from masts, a concourse of glass along the front, and a show on inside.
 import { K, TAU, mix, rect, rnd } from './kit.js';
+import { stall, lounge, tables, wallbits } from './fit.js';
 
 export default function* hall(k) {
   const { far, site } = k, white = '#e6e8e9', wall = '#b9b4a8', red = '#b5342a', W = 396, D = 118, N = -k.d / 2 + 14, back = N + D, front = back + 24, H = 21, halls = 3, each = W / halls;
@@ -33,7 +34,9 @@ export default function* hall(k) {
   k.enter(0.62); const conc = rect(0, (back + front) / 2, W - 0.6, front - back - 0.4); k.flat(conc, 0.07, '#b7b1a6', K.TILES); k.flat(conc, 16.9, '#dfe1e1', K.PANEL, -1);
   for (let h = 0; h < 3; h++) { const m = doors[h], l = m - each / 2, r = m + each / 2; for (const [a, b] of [[l, m - 16], [m + 16, r]]) { k.quad([a, 0, back], [b, 0, back], [b, 16.9, back], [a, 16.9, back], '#d5d1c7', K.PANEL, [0, 0, 1]); k.wall([a, back], [b, back], 17); } k.quad([m - 16, 7, back], [m + 16, 7, back], [m + 16, 16.9, back], [m - 16, 16.9, back], red, K.PANEL, [0, 0, 1]); k.sign(`HALL ${'ABC'[h]}`, m, 9, back + 0.1, 0, 26, 5.4, { ink: '#fff', lit: 0.9, day: 0.4 }); }
   for (let q = 0; q < 20; q++) { const u = -W / 2 + 10 + q * 19.8; k.sheet([[u, 8, front - 7], [u, 8, front - 3], [u, 15, front - 3], [u, 15, front - 7]], q % 3 ? (q % 3 === 1 ? '#1f4e79' : '#e0a02d') : red, K.PLAIN); k.bar(u, front - 12, 0.4, 14, 0, 16.6, 16.8, '#fff8ea', K.LAMP); }
-  for (const u of [-each / 2, each / 2]) { k.box(u, back + 3.4, 12, 1.2, 0, 1.1, '#2d3035', K.PANEL, { roof: '#d8d5cc' }); k.solid(rect(u, back + 3.4, 12, 1.2), 1.1); k.sign('REGISTRATION', u, 0.2, back + 4.05, 0, 10, 0.7, { ink: '#fff', lit: 0.6, day: 0.3 }); k.box(u, back + 0.2, 14, 0.2, 2.6, 6.6, '#1f4e79', K.SCREEN); }
+  for (const u of [-each / 2, each / 2]) { for (const s of [-1, 1]) { k.item('reception', u + s * 4.2, back + 3.4, 0, { words: '7.6 REGISTRATION', far: true, seed: 1 }); k.item('beltposts', u + s * 4.2, back + 8, 0, { words: '5 3', far: true }); k.item('kiosk', u + s * 9.6, back + 3.6, 0, { words: 'BADGES' }); k.item('kiosk', u + s * 10.8, back + 3.6, 0, { words: 'BADGES' }); k.item('leaflets', u + s * 12.4, back + 2, 0, {}); } k.box(u, back + 0.2, 14, 0.2, 2.6, 6.6, '#1f4e79', K.SCREEN); }
+  for (const m of doors) { k.item('badgegates', m, back + 1.6, 0, { words: '14', far: true, seed: 1 }); k.item('infodesk', m + 24, front - 15, 0, { far: true }); for (const s of [-1, 1]) { k.item('totem', m + s * 13, back + 7, 0, { words: 'THIS WAY IN', far: true }); lounge(k, m + s * 34, front - 9, Math.PI / 2 * s, { y: 0.07, seed: s + 2 }); k.item('indoorpalm', m + s * 18, front - 4, 0, { words: '4.6', far: true, seed: s + 1 }); wallbits(k, m + s * 42, back + 0.1, 0, { set: ['vending', 'vending', 'waterfountain', 'bintrio'] }); } }
+  for (const [q, u] of [-each * 1.18, -each * 0.86, each * 0.14, each * 1.2].entries()) { stall(k, u, back + 3.2, 0, ['CONVENTION COFFEE', 'PEACH PRETZELS', 'NOODLE COUNTER', 'SMOKE & BISCUIT'][q], { L: 7, tables: 0, seed: q }); tables(k, u, back + 13, 4, 2, { y: 0.07 }); }
   yield;
   // the middle hall: a motor show without the engines running, stand after stand
   k.leave(); k.enter(0.4); const l = -each / 2, r = each / 2, cols = ['#1f4e79', '#b5342a', '#2d7a5a', '#e0a02d', '#54407c', '#22262b']; k.flat([[l, N + 0.3], [r, N + 0.3], [r, back], [l, back]], 0.066, '#77736c', K.CONCRETE);

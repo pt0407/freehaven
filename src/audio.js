@@ -53,13 +53,14 @@ export class Sound {
 
   pause(on) { if (this.ctx && !this.muted) on ? this.ctx.suspend() : this.ctx.resume(); }
 
-  drive(speed, throttle, inside, note = 1) {
+  // `turning`: how fast the engine turns, as a share of the fastest it can
+  drive(speed, throttle, inside, note = 1, turning = null) {
     if (!this.engine || this.muted) return;
     const t = this.ctx.currentTime;
     this.engine.gain.gain.setTargetAtTime(inside ? 0.22 + Math.abs(throttle) * 0.14 : 0, t, 0.08);
     // a note that climbs through each gear
     const gear = Math.min(5, Math.floor(speed / 9));
-    this.engine.src.playbackRate.setTargetAtTime((0.65 + (speed / 9 - gear) * 0.75 + gear * 0.12) * note, t, 0.06);
+    this.engine.src.playbackRate.setTargetAtTime((turning != null ? 0.5 + turning * 1.15 : 0.65 + (speed / 9 - gear) * 0.75 + gear * 0.12) * note, t, turning != null ? 0.03 : 0.06);
   }
 
   // a train overhead: a low roll with the knock of the joints in it

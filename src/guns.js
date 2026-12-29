@@ -73,12 +73,13 @@ export class Guns {
         hit.target.byPlayer = true;
         hit.target.blame = game.fleet.time;
         game.harm(hit.target, power);
+        game.bullets.car(hit.target, at, d, power);
         game.fx.sparks(at.x, at.y, at.z, 4);
         if (i < 2) game.sound.tone(2400 + Math.random() * 900, 0.04, 0.05, 700);
       } else if (hit.type) {
         game.fx.dust(at.x, at.y, at.z, 0x9a948a, 2);
         if (hit.type === 'wall' && Math.random() < 0.5) game.fx.sparks(at.x, at.y, at.z, 2);
-        game.gore.hole(at, hit.type === 'ground' ? UP.clone() : new THREE.Vector3(-d.x, 0, -d.z).normalize());
+        game.gore.hole(at, hit.type === 'ground' ? UP.clone() : hit.normal || game.bullets.facing(d));
       }
     }
     this.pending = { gun, ends };

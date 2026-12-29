@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Plan, floorMap, finishes, CEILING } from './interiors.js';
 import { shipyard, YARD } from './shipyard.js';
 import { NIGHT } from './world.js';
+import { masonry } from './prison/masonry.js';
 import { containers, BOX } from './yardkit.js';
 
 export class Layout extends Plan {
@@ -53,6 +54,13 @@ export class Layout extends Plan {
 
   // a model with colours of its own, or one to be tinted like any other part
   add(geometry, color, x, y, z, yaw = 0, finish = 'matte') {
+    if (finish === 'block') {
+      const was = this.lists.matte;
+      this.lists.matte = this.lists.block;
+      super.add(geometry, color, x, y, z, yaw);
+      this.lists.matte = was;
+      return;
+    }
     if (finish !== 'keep') return super.add(geometry, color, x, y, z, yaw, finish);
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
     g.deleteAttribute('uv');
@@ -81,6 +89,13 @@ export class Layout extends Plan {
     return this.pieces.length - 1;
   }
 
+  // the same, but a model from the forge: ops.js stands it there
+  thing(kind, x, y, z, yaw = 0, more = []) {
+    const piece = this.piece(() => {});
+    for (const [k, dx, dy, dz, turn] of [[kind, 0, 0, 0, yaw], ...more]) (this.things ||= []).push({ piece, kind: k, x: this.cx + x + dx, y: y + dy, z: this.cz + z + dz, yaw: turn });
+    return piece;
+  }
+
   // a door that wants something before it opens
   lock(id, x0, z0, x1, z1, { h = 2.6, color = 0x5d6670, wire = false } = {}) {
     const piece = this.piece(() => {
@@ -97,11 +112,14 @@ export class Layout extends Plan {
   }
 
   // something to do with E. `what.label` may be a function of the run
-  point(x, z, what) { this.spots.push({ ...what, x: this.cx + x, z: this.cz + z }); }
+  point(x, z, what) {
+    const to = what.to && [this.cx + what.to[0], this.cz + what.to[1], what.to[2] || 0];
+    this.spots.push({ ...what, to, x: this.cx + x, z: this.cz + z });
+  }
 
   guard(path, what = {}) {
     const routine = what.routine?.map((r) => ({ ...r, at: [this.cx + r.at[0], this.cz + r.at[1]] }));
-    this.guards.push({ ...what, path: path.map(([x, z]) => [this.cx + x, this.cz + z]), routine });
+    this.guards.push({ ...what, path: path.map(([x, z, y = 0]) => [this.cx + x, this.cz + z, y]), routine });
   }
 
   eye(x, z, yaw, { sweep = 0.7, range = 10, night = false } = {}) {
@@ -178,7 +196,7 @@ function grain() {
   GRAIN.anisotropy = 4;
   return GRAIN;
 }
-const OUTSIDE = { concrete: [0xa7a49c, 3], tarmac: [0x55575b, 4], yard: [0x8d8a82, 2.5], water: [0x2b4a5e, 14], planks: [0x8a7560, 1.2], metal: [0x767d86, 1.3], gravel: [0x6f6760, 0.6] };
+const OUTSIDE = { grass: [0x5f7038, 6], gravel: [0x8f8a7e, 2], concrete: [0xa7a49c, 3], tarmac: [0x55575b, 4], yard: [0x8d8a82, 2.5], water: [0x2b4a5e, 14], planks: [0x8a7560, 1.2], metal: [0x767d86, 1.3], gravel: [0x6f6760, 0.6] };
 
 function skyline(p, x0, x1, z, away) {
   // the city across the water, as blocks
@@ -199,133 +217,6 @@ export function container(p, x, z, along, line, level = 0, base = 0) {
 // ---- the maps ----
 
 const MAPS = {
-  jail: { size: [44, 44], open: true, seed: 7, build(p) {
-    const CONCRETE = 0xb9b4a8, BLOCK = 0xc7c2b4;
-    p.ground(-22, 0, 22, 44, 'yard');
-    p.ground(22, 22, 29, 36, 'planks', 0.004);
-    p.ground(-200, -170, 200, 214, 'water', -0.6);
-    skyline(p, -150, 150, -150, -1);
-    skyline(p, -150, 150, 194, 1);
-    // the outer wall, with the front gate and the wire stretch on the east side
-    p.wall(-22, 0, -2, 0, 5, CONCRETE, 0.5);
-    p.wall(2, 0, 22, 0, 5, CONCRETE, 0.5);
-    p.wall(-22, 0, -22, 44, 5, CONCRETE, 0.5);
-    p.wall(-22, 44, 22, 44, 5, CONCRETE, 0.5);
-    p.wall(22, 0, 22, 26, 5, CONCRETE, 0.5);
-    p.wall(22, 32, 22, 44, 5, CONCRETE, 0.5);
-    p.bars(22, 26, 22, 27.6, 3.4, 0x8d949c, 0.22);
-    p.bars(22, 29.4, 22, 32, 3.4, 0x8d949c, 0.22);
-    p.lock('fence', 22, 27.6, 22, 29.4, { h: 3.4, color: 0x8d949c, wire: true });
-    p.lock('gate', -2, 0, 2, 0, { h: 4.2, color: 0x4b545e });
-    // the step outside the gate, and no further
-    p.ground(-2.5, -3, 2.5, 0, 'concrete', 0.004);
-    for (const [x0, z0, x1, z1] of [[-2.5, 0, -2.5, -3], [-2.5, -3, 2.5, -3], [2.5, -3, 2.5, 0]]) p.bars(x0, z0, x1, z1, 1, 0x3f4650, 1.2);
-    // the dock and the boat
-    p.box(1.8, 0.5, 4.2, 0x8a2f28, 28.4, -0.5, 29);
-    p.box(1.5, 0.12, 3.6, 0xd8d2c4, 28.4, 0, 29);
-    p.bars(22, 22.5, 29, 22.5, 1, 0x6a5a48, 0.9);
-    p.bars(22, 35.5, 29, 35.5, 1, 0x6a5a48, 0.9);
-    p.walls.push(p.cx + 29, p.cz + 22.5, p.cx + 29, p.cz + 35.5, 1.2);
-    // guard towers
-    for (const [x, z] of [[-23.5, -1.5], [23.5, -1.5], [-23.5, 45.5], [23.5, 45.5]]) {
-      for (const sx of [-0.9, 0.9]) for (const sz of [-0.9, 0.9]) p.rod(0.12, 6, 0x55585c, x + sx, 0, z + sz, 'shine', 6);
-      p.box(2.8, 0.2, 2.8, 0x6b6f75, x, 6, z);
-      p.box(2.4, 1.6, 2.4, 0x3f4650, x, 6.2, z);
-      p.box(2.5, 0.7, 2.5, 0x9fc4dc, x, 6.9, z, 0, 'shine');
-      p.box(3, 0.16, 3, 0x2b2f36, x, 7.8, z);
-    }
-    // cell block: five cells down the west wall, his is the middle one
-    p.ground(-22, 16, -6, 40, 'tiles', 0.006);
-    p.wall(-22, 16, -6, 16, CEILING, BLOCK);
-    p.wall(-22, 40, -6, 40, CEILING, BLOCK);
-    p.wall(-6, 16, -6, 26, CEILING, BLOCK);
-    p.wall(-6, 29, -6, 40, CEILING, BLOCK);
-    p.box(16.2, 0.2, 24.2, 0x8f8b80, -14, CEILING, 28);
-    p.zone('roofs', -22, 16, -6, 40);
-    for (let i = 0; i < 5; i++) {
-      const z = 16 + i * 4.8;
-      if (i) p.wall(-22, z, -16, z, CEILING, BLOCK, 0.16);
-      p.bars(-16, z, -16, z + 1.6, CEILING - 0.1);
-      p.bars(-16, z + 3, -16, z + 4.8, CEILING - 0.1);
-      p.block(2, 0.45, 0.9, 0x5f666e, -20.9, z + 0.8, 'shine');
-      p.box(1.9, 0.14, 0.82, 0xb8b2a0, -20.9, 0.45, z + 0.8);
-      p.box(0.4, 0.1, 0.6, 0xe6e2d6, -21.6, 0.59, z + 0.8);
-      p.block(0.45, 0.42, 0.55, 0xc9ced4, -21.6, z + 4.1, 'shine');
-      p.box(0.9, 0.03, 0.5, 0xfff4dc, -19, CEILING - 0.05, z + 2.4, 0, 'glow');
-      p.box(0.9, 0.03, 0.5, 0xfff4dc, -11, CEILING - 0.05, z + 2.4, 0, 'glow');
-    }
-    p.point(-19.6, 26.4, { label: 'Sleep the day away', do: 'sleep' });
-    p.box(0.3, 0.44, 0.12, 0x20242a, -5.84, 1.15, 24.6, 0, 'shine');
-    p.point(-5.2, 24.6, { label: 'Ring the bondsman', do: 'bail' });
-    // laundry
-    p.ground(8, 3, 21, 13, 'tiles', 0.006);
-    p.wall(8, 3, 21, 3, 3, BLOCK);
-    p.wall(21, 3, 21, 13, 3, BLOCK);
-    p.wall(8, 3, 8, 13, 3, BLOCK);
-    p.wall(8, 13, 13, 13, 3, BLOCK);
-    p.wall(15.5, 13, 21, 13, 3, BLOCK);
-    for (let x = 9.4; x < 20; x += 1.7) {
-      p.block(1.1, 1.15, 0.9, 0xdfe3e6, x, 4, 'shine');
-      p.rod(0.3, 0.06, 0x5aa7e0, x, 0.55, 4.48, 'glow');
-    }
-    p.table(14.5, 8, 4, 1.1, 0x9a9ea4, 0.9);
-    p.point(14.5, 9.1, { label: 'Work a laundry shift', do: 'laundry', time: 8, clip: 'work_table' });
-    // tool shed, out of bounds
-    p.ground(-21, 2, -13, 10, 'concrete', 0.006);
-    p.wall(-21, 2, -13, 2, 2.9, 0x8f7a62);
-    p.wall(-21, 2, -21, 10, 2.9, 0x8f7a62);
-    p.wall(-13, 2, -13, 5, 2.9, 0x8f7a62);
-    p.wall(-13, 7.4, -13, 10, 2.9, 0x8f7a62);
-    p.wall(-21, 10, -13, 10, 2.9, 0x8f7a62);
-    p.table(-19.6, 6, 0.9, 3, 0x6a4a34, 0.9);
-    for (let i = 0; i < 6; i++) p.box(0.1, 0.06, 0.4, 0x6b7076, -19.6, 0.95, 4.9 + i * 0.4, 0, 'shine');
-    const cutters = p.piece(() => {
-      for (const side of [-0.07, 0.07]) p.box(0.05, 0.05, 0.6, 0xc8453c, -19.45 + side, 0.97, 6.4, side, 'shine');
-      p.box(0.14, 0.06, 0.18, 0x9aa0a8, -19.45, 0.97, 6.78, 0, 'shine');
-    });
-    p.point(-18.6, 6.4, { label: 'Take the bolt cutters', do: 'take', key: 'cutters', piece: cutters, time: 2, clip: 'work_mid' });
-    // the yard: hoop, weights, tables
-    p.rod(0.09, 3.2, 0x40444a, 14, 0, 42.6, 'shine');
-    p.box(1.5, 0.95, 0.08, 0xeeeae2, 14, 2.9, 42.4);
-    p.rod(0.24, 0.05, 0xd9602a, 14, 3.05, 42.1, 'shine');
-    for (const x of [4, 7, 10]) {
-      p.block(0.5, 0.45, 1.5, 0x35393f, x, 37);
-      p.rod(0.02, 1, 0x9aa0a8, x - 0.5, 0, 37.8, 'shine', 6);
-      p.rod(0.02, 1, 0x9aa0a8, x + 0.5, 0, 37.8, 'shine', 6);
-      p.box(1.5, 0.05, 0.05, 0x9aa0a8, x, 1, 37.8, 0, 'shine');
-      for (const s of [-0.68, 0.68]) p.box(0.1, 0.4, 0.4, 0x1c1e22, x + s, 0.82, 37.8, 0, 'shine');
-    }
-    p.point(7, 35.8, { label: 'Work out', do: 'lift', time: 6, clip: 'stretch' });
-    for (const [x, z] of [[2, 22], [9, 24], [3, 29]]) {
-      p.table(x, z, 1.8, 0.8, 0x8b9096);
-      for (const s of [-0.75, 0.75]) p.block(1.8, 0.45, 0.3, 0x8b9096, x, z + s, 'shine');
-    }
-    // who is here
-    p.guard([[-2, 20], [16, 20], [16, 34], [-2, 34]], { kind: 'officer' });
-    p.guard([[-4, 3], [4, 3], [4, 7], [-4, 7]], { kind: 'officer', keys: 'gate', hint: 'the gate keys' });
-    p.guard([[-9, 19], [-9, 37]], { kind: 'officer' });
-    p.guard([[-9, 12], [19, 16]], { kind: 'officer' });
-    for (const [x, z, clip] of [[1, 23.4, 'waiting'], [10.5, 25.4, 'look_around'], [4.4, 30, 'phone'], [12, 36, 'waiting'], [3, 40, 'look_around'], [-10, 31, 'waiting'], [-19, 21, 'look_around'], [18, 40, 'phone'], [11.5, 6.4, 'waiting']]) {
-      p.crowd.push({ x: p.cx + x, z: p.cz + z, yaw: p.random() * 6.28, clips: [clip, 'waiting', 'look_around'], tint: 0xe8782a });
-    }
-    // lights that only work at night
-    p.eye(-21.5, 0.6, Math.PI / 4, { sweep: 0.7, range: 17, night: true });
-    p.eye(21.5, 43.4, -Math.PI * 3 / 4, { sweep: 0.8, range: 17, night: true });
-    p.way([-4, 4], [4, 4], [0, 10], [0, 18], [-4, 27.5], [-9, 27.5], [-9, 19], [-9, 37], [-18, 28], [0, 30], [8, 18], [14, 16], [14.2, 11], [16, 26], [20, 29], [25, 29], [-10, 6], [-16, 6], [10, 33], [-3, 40]);
-    // out of bounds
-    p.zone('restricted', -21, 2, -13, 10);
-    p.zone('restricted', -8, 0, 7, 9);
-    p.zone('restricted', 17, 22, 29, 36);
-    p.zone('open_to', -6, 14, 17, 44);       // the yard, until lights out
-    p.zone('open_to', -16, 16, -6, 40);
-    p.point(21.2, 28.5, { do: 'open', door: 'fence', need: 'cutters', time: 10, clip: 'work_mid', label: (run) => (run.have.cutters ? 'Cut the fence' : 'The fence: wire, no way through by hand') });
-    p.point(0, 1.3, { do: 'open', door: 'gate', need: 'gate', time: 3, clip: 'door_push', label: (run) => (run.have.gate ? 'Unlock the gate' : 'The front gate: locked') });
-    p.point(0, -0.9, { do: 'escape', label: 'Walk out' });
-    p.point(27.3, 29, { do: 'escape', label: 'Take the boat' });
-    p.spawn = [-12, 27.5, Math.PI / 2];
-    p.exit = null;
-  } },
-
   bank: { size: [22, 24], seed: 11, build(p) {
     const MARBLE = 0xe3ded2, DARK = 0x39424e;
     p.shell(MARBLE, 'marble');
@@ -352,7 +243,7 @@ const MAPS = {
     p.screen(-8.3, 0.79, 14.2, 0.6, 0.36, 0);
     p.plant(-10.3, 16.2);
     p.picture(-10.88, 1.3, 13, Math.PI / 2);
-    const card = p.piece(() => p.box(0.13, 0.015, 0.085, 0xf2d24b, -7.4, 0.795, 13.8, 0.4, 'glow'));
+    const card = p.thing('keycard', -7.4, 0.79, 13.8, 0.4);
     p.point(-7.4, 12.9, { label: 'Take the manager’s keycard', do: 'take', key: 'card', piece: card });
     // security room
     p.wall(11, 11, 4, 11);
@@ -515,12 +406,39 @@ function glow() {
   return GLOW;
 }
 
-const SIGNS = {
+const SIGNS = { plate: ['#22313a', '#e9ecea', '#9fb0b6'], chart: ['#dfe0da', '#1b1d20', '#dfe0da'],
   stop: ['#c8271c', '#ffffff', '#ffffff'], warn: ['#f2c31b', '#141414', '#141414'], info: ['#e9e7df', '#14264a', '#14264a'],
   name: ['#14264a', '#f4efe0', '#d9a43a'], hull: ['#23262b', '#e8e6df', '#23262b'],
 };
 
 // a painted board: the first line big, the rest under it
+// every notice of a prison on one sheet, and all of them drawn at once
+function atlas(p, group, own) {
+  const sheet = document.createElement('canvas'), g = sheet.getContext('2d'), put = new Map(), parts = [];
+  sheet.width = sheet.height = 1024;
+  let x = 0, y = 0, tall = 0;
+  for (const s of p.signs) {
+    const key = `${s.w}|${s.h}|${s.lines.join('/')}`;
+    if (!put.has(key)) {
+      const small = s.w < 0.6, map = board(s), w = small ? 96 : 480, h = Math.round(w * s.h / s.w);
+      if (x + w > 1024) { x = 0; y += tall + 4; tall = 0; }
+      g.drawImage(map.image, x, y, w, h);
+      put.set(key, [x / 1024, 1 - (y + h) / 1024, w / 1024, h / 1024]);
+      x += w + 4; tall = Math.max(tall, h);
+    }
+    const [u, v, w, h] = put.get(key), q = new THREE.PlaneGeometry(s.w, s.h), uv = q.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, u + uv.getX(i) * w, v + uv.getY(i) * h);
+    parts.push(q.rotateY(s.yaw).translate(p.cx + s.x, s.y, p.cz + s.z));
+  }
+  if (!parts.length) return;
+  const map = new THREE.CanvasTexture(sheet);
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.55 }), mesh = new THREE.Mesh(mergeGeometries(parts), material);
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  own.push(material, map);
+}
+
 function board({ w, h, lines, style }) {
   const [back, ink, edge] = SIGNS[style] || SIGNS.info;
   const c = document.createElement('canvas');
@@ -569,19 +487,19 @@ function link() {
 }
 
 // scanned floors for the ones indoors
-const SCANS = { tiles: ['terrazzo_tiles', null], carpet: ['dirty_carpet', 0x59303a], boards: ['wood_floor', null], marble: ['marble_01', null] };
+const SCANS = { slab: ['concrete_floor_02', 0xa3a198, { even: 0.62, bump: 0.7, rough: 0.8 }], lino: ['interior_tiles', 0xa9ada3], tiles: ['terrazzo_tiles', null], carpet: ['dirty_carpet', 0x59303a], boards: ['wood_floor', null], marble: ['marble_01', null] };
 
 // build one at (cx, cz)
-export function buildMap(id, cx, cz) {
-  const spec = MAPS[id], [w, d] = spec.size;
+export function buildMap(id, cx, cz, spec = MAPS[id]) {
+  const [w, d] = spec.size;
   const p = new Layout(cx, cz, w, d, spec.seed);
   spec.build(p);
   const group = new THREE.Group(), own = [];
-  const mats = { ...finishes() }, lit = (material) => material;
+  const mats = { ...finishes(), block: masonry() }, lit = (material) => material;
   mats.glow = mats.glow.clone();
   own.push(mats.glow);
   // its lamps are laid on the ground with all the others: field.js
-  const lamps = p.pools.map(([x, z, r, tint]) => { const c = new THREE.Color(tint); return { x: cx + x, z: cz + z, r, colour: [c.r, c.g, c.b] }; });
+  const lamps = p.pools.map(([x, z, r, tint, y]) => { const c = new THREE.Color(tint); return { x: cx + x, y, z: cz + z, r, colour: [c.r, c.g, c.b] }; });
   const mesh = (lists, parent) => {
     for (const [finish, list] of Object.entries(lists)) {
       if (!list.length) continue;
@@ -609,8 +527,8 @@ export function buildMap(id, cx, cz) {
   const pieces = p.pieces.map((lists) => { const g = mesh(lists, new THREE.Group()); group.add(g); return g; });
   for (const { x0, z0, x1, z1, kind, y } of p.grounds) {
     const out = OUTSIDE[kind];
-    if (!spec.open && SCANS[kind]) {
-      const [name, tint] = SCANS[kind], material = surface(name, tint);
+    if ((!spec.open || spec.prison) && SCANS[kind]) {
+      const [name, tint, calm] = SCANS[kind], material = surface(name, tint, calm);
       const under = new THREE.Mesh(measured(new THREE.PlaneGeometry(x1 - x0, z1 - z0).rotateX(-Math.PI / 2), span(name)), material);
       under.position.set(cx + (x0 + x1) / 2, y, cz + (z0 + z1) / 2);
       under.receiveShadow = true;
@@ -645,8 +563,9 @@ export function buildMap(id, cx, cz) {
     group.add(wire);
     own.push(wire.geometry, material);
   }
+  if (spec.prison) atlas(p, group, own);
   const boards = new Map();           // the same words are painted once
-  for (const spec of p.signs) {
+  if (!spec.prison) for (const spec of p.signs) {
     const key = `${spec.style}|${spec.w}|${spec.h}|${spec.lines.join('/')}`;
     if (!boards.has(key)) {
       const map = board(spec);
@@ -660,7 +579,7 @@ export function buildMap(id, cx, cz) {
     group.add(mesh);
     own.push(mesh.geometry);
   }
-  if (p.pools.length && !spec.field) {
+  if (p.pools.length && !spec.field && !spec.prison) {
     const map = glow();
     const colour = new THREE.Color();
     const discs = p.pools.map(([x, z, r, tint]) => {
@@ -684,21 +603,24 @@ export function buildMap(id, cx, cz) {
     group.add(over);
     own.push(material);
   }
+  p.fit?.make(group).catch((e) => console.error('map:', e));
   const dispose = () => {
+    p.fit?.dispose();
     group.removeFromParent();
     group.traverse((o) => o.geometry?.dispose());
     for (const thing of own) thing.dispose();
   };
-  const [sx, sz, syaw] = p.spawn || [0, 1.2, 0];
+  const [sx, sz, syaw, sy = 0] = p.spawn || [0, 1.2, 0];
   return {
     id, group, pieces, dispose, movers, lamps, cx, cz, w, d, open: !!spec.open, ceiling: !!p.ceiling, tall: CEILING, glow: mats.glow,
     parts: spec.open ? null : p.parts, windows: [], skins: { wall: [0.4, 0.38, 0.35], floor, ceiling: [0.78, 0.76, 0.7] },
-    walls: p.walls, spots: p.spots, guards: p.guards, cameras: p.cameras, lasers: p.lasers, doors: p.doors,
+    things: p.things, walls: p.walls, spots: p.spots, guards: p.guards, cameras: p.cameras, lasers: p.lasers, doors: p.doors,
     nodes: p.nodes, crowd: p.crowd, restricted: p.restricted, openTo: p.open_to, roofs: p.roofs, loud: p.loud,
     field: !!spec.field, marks: p.marks, shapes: (p.shapes || []).sort((a, b) => a[6] - b[6]), cars: p.cars.map((c) => ({ ...c, x: cx + c.x, z: cz + c.z })),
     welds: p.welds.map(([x, y, z]) => [cx + x, y, cz + z]), low: p.low,
     lights: p.pools.map(([x, z, r]) => [cx + x, cz + z, r]),
-    spawn: { x: cx + sx, z: cz + sz, yaw: syaw },
+    spawn: { x: cx + sx, y: sy, z: cz + sz, yaw: syaw },
+    uppers: p.uppers, floors: p.floors, lids: p.lids, ramps: p.ramps, ways: p.ways, prison: spec.prison, house: p.house, block: p.block,
     door: { x: cx + sx, z: cz + sz },
     exit: p.exit === null ? null : { x: cx, z: cz + 0.8 },
   };

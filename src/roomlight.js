@@ -5,9 +5,9 @@
 // into one small picture that every material reads (shade.js). It takes some
 // tens of milliseconds, once, behind the fade.
 import * as THREE from 'three';
-import { AIR, SHARED, UNPACK_GLSL, set } from './shade.js';
+import { AIR, SHARED, set } from './shade.js';
 
-const RAYS = 72, LAMP = 21, FAR = 14;
+const RAYS = 72, LAMP = 21, FAR = 14, SKY = 2.4;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // the same spread of directions from every point
@@ -76,13 +76,6 @@ class Blocks {
   }
 }
 
-const FLAT = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-const UNPACK = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-  uniforms: { map: { value: null } }, depthTest: false, depthWrite: false,
-  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader: `uniform sampler2D map; varying vec2 vUv; ${UNPACK_GLSL} void main() { gl_FragColor = vec4(unpacked(texture2D(map, vUv).rgb), 1.0); }`,
-}));
-UNPACK.frustumCulled = false;
 
 export class RoomLight {
   constructor(game) {
@@ -113,43 +106,11 @@ export class RoomLight {
     if (him) him.visible = true;
   }
 
-  // What `eye` sees, in full range, into `target`. It is drawn on the screen, in a
-  // corner nobody sees before the next picture goes over it, because there every
-  // shader is ready: for another kind of picture each would be built again (shade.js).
-  // Ultra draws all its pictures the other way, so there it is the other way round.
+  // what `eye` sees, in full range, into `target`
   #take(eye, w, h, target, face = 0) {
-    const { renderer, scene, look } = this.game;
-    if (look.ultra) {
-      const tone = renderer.toneMapping;
-      renderer.toneMapping = THREE.NoToneMapping;
-      renderer.setRenderTarget(target, face);
-      renderer.render(scene, eye);
-      renderer.toneMapping = tone;
-      return;
-    }
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), view = renderer.getViewport(new THREE.Vector4()), exposure = renderer.toneMappingExposure;
-    w = Math.min(w, size.x); h = Math.min(h, size.y);
-    this.grabs ||= new Map();
-    const key = `${w} ${h}`;
-    if (!this.grabs.has(key)) {
-      const t = new THREE.FramebufferTexture(w, h);
-      t.minFilter = t.magFilter = THREE.LinearFilter;
-      this.grabs.set(key, t);
-    }
-    const grab = this.grabs.get(key);
-    renderer.setRenderTarget(null);
-    renderer.setViewport(0, 0, w / ratio, h / ratio);
-    renderer.toneMappingExposure = -1;
-    renderer.render(scene, eye);
-    renderer.toneMappingExposure = exposure;
-    renderer.setViewport(view);
-    renderer.copyFramebufferToTexture(grab);
-    UNPACK.material.uniforms.map.value = grab;
-    const auto = renderer.shadowMap.autoUpdate, needs = renderer.shadowMap.needsUpdate;
-    renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false;
+    const { renderer, scene } = this.game;
     renderer.setRenderTarget(target, face);
-    renderer.render(UNPACK, FLAT);
-    Object.assign(renderer.shadowMap, { autoUpdate: auto, needsUpdate: needs });
+    renderer.render(scene, eye);
   }
 
   enter(room, door = null) {
@@ -248,8 +209,8 @@ export class RoomLight {
 
   // light in from outside, by how far up it comes from
   #sky(up, out) {
-    const k = clamp(up * 2.2 + 0.25, 0, 1), g = this.day;
-    for (let c = 0; c < 3; c++) out[c] = (AIR[4 + c] * 0.4 + AIR[8 + c] * 0.6) * k * g + (AIR[16 + c] * 0.12 + AIR[8 + c] * 0.12) * (1 - k) * g;
+    const k = clamp(up * 2.2 + 0.25, 0, 1), g = this.day, { zenith, skyline } = this.game.look.sky;
+    for (let c = 0; c < 3; c++) out[c] = (zenith[c] * 0.4 + skyline[c] * 0.6) * SKY * k * g + (AIR[16 + c] * 0.12 + skyline[c] * SKY * 0.12) * (1 - k) * g;
   }
 
   // the light itself, over what the rays found. Quick: done again when the day moves on or a switch is thrown
@@ -385,7 +346,7 @@ export class RoomLight {
     this.sun = null;
     const { door } = this, { look } = this.game;
     if (!door || !room.windows?.length || !look) return null;
-    const s = look.way, bright = look.tone.sun, clear = this.game.weather?.now.sun ?? 1;
+    const s = look.way, { r, g, b } = look.sky.sunlight, bright = { r: r * Math.PI, g: g * Math.PI, b: b * Math.PI }, clear = this.game.weather?.now.sun ?? 1;
     const out = s.x * door.nx + s.z * door.nz, right = -s.x * door.nz + s.z * door.nx, far = !!room.windows[0].far;
     if (s.y < 0.16 || out < 0.12 || clear < 0.2) return null;
     const v = new THREE.Vector3(far ? -right : right, s.y, far ? out : -out).normalize();

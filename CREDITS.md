@@ -39,6 +39,7 @@ From Sketchfab, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Resize
 
 ## Code
 
+- Light, sky, clouds and picture (`src/light`) and the way cars drive (`src/drive`): changed from open-city-streets, MIT License, Copyright (c) 2026 Rami Maalouf (https://github.com/rami-maalouf/open-city-streets). The licence lies in both folders. Its models, maps and media are not used.
 - three.js, MIT License, Copyright (c) 2010-2026 three.js authors (https://github.com/mrdoob/three.js)
 - Jolt Physics and JoltPhysics.js, MIT License, Copyright (c) 2022-2024 Jorrit Rouwe (https://github.com/jrouwe/JoltPhysics.js)
 - Basis Universal transcoder, Apache License 2.0, Binomial LLC (https://github.com/BinomialLLC/basis_universal)

@@ -441,7 +441,7 @@ export class Tricks {
     const limit = this.#watch(car, Math.min(8, Math.sqrt(2 * 2.2 * Math.max(0, left - 0.4)) + 0.4), at, 0, true), over = car.speed - limit;
     car.blink = 2;
     s.off = 0.4;
-    return { steer: clamp(-Math.atan(2 * car.wheelbase * Math.sin(turn) / gap) / lerp(0.62, 0.15, clamp(car.speed / 34, 0, 1)), -1, 1), hand: false, throttle: over > 0.3 ? -clamp(over / 3, 0.1, 1) : over < -0.3 ? 0.3 : 0.03 };
+    return { steer: car.chassis.wheel(-2 * Math.sin(turn) / gap, car.speed), hand: false, throttle: over > 0.3 ? -clamp(over / 3, 0.1, 1) : over < -0.3 ? 0.3 : 0.03 };
   }
 
   // is there anywhere to leave it just ahead
@@ -534,7 +534,7 @@ export class Tricks {
     limit = this.#watch(car, limit, curve || at, curve ? -s.wide : side, s.round > 0);
     if (curve) { car.blink = s.bend.way > 0 ? 2 : 1; s.off = 0.4; }
     const turn = wrap(Math.atan2(tx - car.pos.x, tz - car.pos.z) - car.yaw), gap = Math.max(4, Math.hypot(tx - car.pos.x, tz - car.pos.z));
-    const lock = lerp(0.62, 0.15, clamp(car.speed / 34, 0, 1)), steer = clamp(-Math.atan(2 * car.wheelbase * Math.sin(turn) / gap) / lock, -1, 1);
+    const steer = car.chassis.wheel(-2 * Math.sin(turn) / gap, car.speed);
     // stood still with the road open: a queue is waited for, a parked car or a wall is backed away from and gone round
     const b = this.block, patient = !b ? 1.6 : b.type === 'traffic' || b.type === 'police' ? (b.waiting ? 100 : 14) : b.type ? 1.1 : 6;
     s.stuck = open > 1 && car.speed < 0.6 && !(s.back > 0) ? (s.stuck || 0) + dt : 0;
@@ -646,7 +646,7 @@ export class Tricks {
     }
     // people get out of the way of a siren
     const s = car?.trick;
-    g.fleet.siren = s?.siren ? car : null;
+    g.fleet.siren = s?.siren ? car : g.arrests?.siren || null;
     if (s?.siren) g.sound.wail(0.9);
     if (s?.boosting) {
       const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), blue = modelOf(car).electric;

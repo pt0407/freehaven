@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { once } from './pace.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-import { shell } from './shell.js';
+import { shell, LOOKS } from './shell.js';
 import { Fitout } from './forge/fitout.js';
 import { BIG_ROOMS, BIG_SIZES, BIG_HEIGHTS, BIG_SHELL } from './bigrooms.js';
 
@@ -675,6 +675,13 @@ const SHELL = {
 };
 
 // build one at (cx, cz), door in the middle of the near wall
+// a room drawn up somewhere else (work/rooms.js): `look` is what its shell is made of
+export function addRoom(type, { size, tall, finish = ['tiles', [0xe4e6e0]], look, make }) {
+  SIZES[type] = size; SHELL[type] = finish; ROOMS[type] = make;
+  if (tall) BIG_HEIGHTS[type] = tall;
+  LOOKS[type] = look;
+}
+
 export function buildRoom(type, seed, cx, cz, bare = false) {
   const [w, d] = SIZES[type] || SIZES.home, tall = BIG_HEIGHTS[type] || CEILING;
   const plan = new Plan(cx, cz, w, d, seed);
@@ -710,6 +717,6 @@ export function buildRoom(type, seed, cx, cz, bare = false) {
     glow.dispose();
     if (words) { words.material.map.dispose(); words.material.dispose(); }
   };
-  return { type, group, ready, fit: plan.fit, dispose, w, d, cx, cz, tall, glow, parts: plan.parts, windows: box.windows, skins: box.skins, view: box.view, solid: box.solid, upstairs: box.far, walls: plan.walls, seats: plan.seats, stands: plan.stands, spots: plan.spots, decks: plan.decks,
+  return { type, group, ready, bench: plan.bench, fit: plan.fit, dispose, w, d, cx, cz, tall, glow, parts: plan.parts, windows: box.windows, skins: box.skins, view: box.view, solid: box.solid, upstairs: box.far, walls: plan.walls, seats: plan.seats, stands: plan.stands, spots: plan.spots, decks: plan.decks,
     door: { x: cx, z: cz + 0.7 } };
 }

@@ -4,12 +4,16 @@
 import { GROW } from './scale.js';
 import * as THREE from 'three';
 import { buildMap } from './maps.js';
+import { made } from './forge/own.js';
 import { YARD, PIER } from './shipyard.js';
 import { YardActivity } from './activity.js';
 import { CEILING } from './interiors.js';
+import { SHARED } from './shade.js';
 import { WEAPONS } from './arsenal.js';
 import { OUTFITS } from './disguise.js';
 import { clamp, pick, wrap } from './util.js';
+import { prison, ROUTES } from './prison/plan.js';
+import { charge, down, mend, plans } from './prison/sentence.js';
 
 export const HEISTS = [
   { id: 'bank', name: 'Pursuit Bank vault', take: 12300, off: [-190, -40],
@@ -21,11 +25,10 @@ export const HEISTS = [
   { id: 'shipyard', name: 'Harbor Point Shipyard', take: 7000, off: [230, 40],
     preps: [{ id: 'key', name: 'Buy a copy of the store key', cost: 1500 }, { id: 'thin', name: 'Call two of them away', cost: 900 }] },
 ];
-const NAMES = { jail: 'Rikers Island', ...Object.fromEntries(HEISTS.map((h) => [h.id, h.name])) };
+const NAMES = { ...Object.fromEntries(HEISTS.map((h) => [h.id, h.name])) };
 // how long a guard who has him takes to get the word out, and how long a
 // hand on the collar takes to stick
 const REACT = 3.6, GRAB = 0.55;
-const bail = (stars) => 150 * stars * stars;
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 const eye = new THREE.Vector3(), way = new THREE.Vector3();
 
@@ -34,7 +37,8 @@ export class Ops {
     this.game = game;
     this.done = saved.done || {};          // heist -> the day it was last hit
     this.prep = saved.prep || {};
-    this.sentence = saved.sentence || null;
+    this.sentence = mend(saved.sentence);
+    this.owed = saved.owed || 0;           // to the bondsman, a piece of it a day
     this.job = null;
     this.visits = 0;
     this.yard = this.#raiseYard();
@@ -87,7 +91,7 @@ export class Ops {
     return room;
   }
 
-  save() { return { done: this.done, prep: this.prep, sentence: this.sentence }; }
+  save() { return { done: this.done, prep: this.prep, sentence: this.sentence, owed: this.owed }; }
 
   // ---- in the city ----
 
@@ -151,6 +155,7 @@ export class Ops {
   // every step while a job is out in the city
   step(dt) {
     const job = this.field;
+    this.#debt();
     // the yard is some forty draws: not worth it from the other side of town
     const at = this.game.player.at;
     this.yard.group.visible = !!job || Math.hypot(at.x - YARD.x - YARD.length / 2, at.z - YARD.z) < 520;
@@ -177,20 +182,139 @@ export class Ops {
 
   // ---- arrest ----
 
-  arrest(stars) {
-    this.sentence = { days: stars, stars };
-    this.game.hud.banner('BUSTED', `Rikers Island, ${stars} day${stars > 1 ? 's' : ''}. Your guns are taken at the gate`, '#4f9bff', 5);
+  // what he has done, before anything is decided about it: booking.js
+  charge(stars) { return charge(stars, this.game.police.rap, !this.game.frames?.home); }
+
+  // sent down
+  arrest(sentence) {
+    this.sentence = sentence;
     this.game.sound.lose();
     this.game.keep();
   }
 
   // whenever he has time to serve and is not in there
   resume() {
-    const g = this.game, home = g.nav.nearest(g.places.home.x, g.places.home.z, (e) => e.drive);
-    const s = g.nav.point(home.edge, 1, home.s, home.edge.width / 2 + 1.8);
+    const g = this.game;
     if (g.player.car) g.leave();
-    this.game.frames?.bring();
-    this.#enter('jail', { x: s.x, z: s.z, yaw: 0 });
+    this.#enter('jail', this.steps());
+  }
+
+  // let out: on the steps of the county jail when it is near enough, or else on the street
+  steps() {
+    const g = this.game, at = g.player.at, { fx = 0, fz = 0 } = g.state || {};
+    for (const { site: s } of g.sights?.sites || []) {
+      if (s.model !== 'jailhouse' || Math.hypot(s.x - fx - at.x, s.z - fz - at.z) > 1000) continue;
+      const c = Math.cos(s.turn || 0), n = Math.sin(s.turn || 0), u = 3, v = s.d / 2 - 5;
+      return { x: s.x - fx + u * c - v * n, z: s.z - fz + u * n + v * c, yaw: -(s.turn || 0) };
+    }
+    return this.kerb(25);
+  }
+
+  // the edge of a street about so far from where he is
+  kerb(away) {
+    const g = this.game, at = g.player.at;
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * 6.28, n = g.nav.nearest(at.x + Math.sin(a) * away, at.z + Math.cos(a) * away, (e) => e.drive);
+      if (!n) continue;
+      const s = g.nav.point(n.edge, 1, n.s, n.edge.width / 2 + 1.8);
+      if (Math.hypot(s.x - at.x, s.z - at.z) < away + 160) return { x: s.x, z: s.z, yaw: Math.random() * 6.28 };
+    }
+    return { x: at.x, z: at.z, yaw: 0 };
+  }
+
+  // the upper floor, the stairs, the lamps
+  #raise(room) {
+    const { world } = this.game;
+    this.lofty = world.lofty = true;
+    if (!world.upper?.mine) {
+      const was = world.upper;
+      world.upper = (x, z, y) => this.#floor(x, z, y) ?? was?.(x, z, y) ?? null;
+      world.upper.mine = true;
+    }
+    world.tagged.set('op-up', room.uppers.map(([a, b, c, d, top, base, thin]) => Object.assign(world.addWall(a, b, c, d, top), { base, thin })));
+    world.ramps.push(...room.ramps);
+    const roofs = SHARED.shRoof.value.fill(0);
+    room.lids.slice(0, 3).forEach(([x0, z0, x1, z1, h, y], i) => roofs.set([x0, z0, x1, z1, y - 0.3, h + 0.1, 1, 0], i * 8));
+    this.#lamps(1);
+    for (const l of room.lamps) world.lights.add('prison', l.x, l.y || 3, l.z, l.r * 1.5, l.colour.map((v) => v * 2.6), 0);
+    if (this.sentence.dug) this.job.spots = this.job.spots.filter((s) => {
+      if (s.do !== 'dig' || this.sentence.dug < s.all) return true;
+      this.job.have.dug = true;
+      room.pieces[s.piece].visible = false;
+      return false;
+    });
+  }
+
+  #raze(room) {
+    const { world } = this.game;
+    this.lofty = world.lofty = false;
+    world.dropWalls('op-up');
+    world.ramps = world.ramps.filter((r) => !room.ramps.includes(r));
+    world.lights.drop('prison');
+    SHARED.shRoofLit.value.set(0, 0, 0, 0);
+  }
+
+  // the floor under someone at height y, or none of these
+  #floor(x, z, y) {
+    let best = null;
+    if (this.lofty) for (const [x0, z0, x1, z1, h] of this.job.room.floors) if (x > x0 && x < x1 && z > z0 && z < z1 && y > h - 0.75 && (best === null || h > best)) best = h;
+    return best;
+  }
+
+  // the lamps indoors: full by day, a few left on once it is lights out
+  #lamps(dt) {
+    const h = this.game.clock.hour, want = h >= 22 || h < 6 ? 0.012 : 0.1, v = SHARED.shRoofLit.value;
+    const k = v.w ? v.x + (want - v.x) * Math.min(1, dt * 1.4) : want;
+    v.set(k, k * 1.0, k * 0.93, 1);
+  }
+
+  // the laundry calls morning and afternoon
+  vanIn() { return !!this.job?.van; }
+  #van() {
+    const g = this.game, job = this.job, c = job.room.cars.find((q) => q.hours);
+    if (!c) return;
+    const due = c.hours.some(([a, b]) => g.clock.hour >= a && g.clock.hour < b);
+    if (due === !!job.van) return;
+    if (!due) { g.fleet.remove(job.van); job.cars.splice(job.cars.indexOf(job.van), 1); job.van = null; return; }
+    job.van = g.fleet.add(g.garage.make(c.kind));
+    job.van.place(c.x, c.z, c.yaw, g.world);
+    job.van.keep = true;
+    job.cars.push(job.van);
+    if (this.sentence.known > job.room.ways.indexOf('van')) g.hud.toast('The laundry van has backed in');
+  }
+
+  digging() {
+    const t = this.sentence, all = this.job.room.prison.dig;
+    if (!this.job.have.spoon) return t.dug ? `The vent is ${Math.round(t.dug / all * 100)}% loose: it wants the spoon` : 'The vent: old mortar round it. A spoon would do it';
+    return t.dug ? `Go on at the vent   ${Math.round(t.dug / all * 100)}%` : 'Dig at the mortar with the spoon';
+  }
+
+  // ---- bail ----
+
+  bailWords() {
+    const s = this.sentence;
+    return !s ? '' : this.game.money >= s.bail ? `Ring the bondsman: bail ${money(s.bail)}` : `Ring the bondsman: ${money(down(s))} down, the rest a piece at a time`;
+  }
+
+  // paid in full, or so much down and the rest owed. true if he is out
+  bail(s = this.sentence, inside = true) {
+    const g = this.game, first = g.money >= s.bail ? s.bail : down(s);
+    if (g.money < first) { g.hud.toast(`The bondsman wants ${money(first)} down. You have ${money(g.money)}`); return false; }
+    g.earn(-first, first === s.bail ? 'Bail' : 'Bail bond');
+    this.owed += s.bail - first;
+    if (inside) this.#release(this.owed ? `Out on a bond. ${money(this.owed)} still owed` : 'Bail posted');
+    return true;
+  }
+
+  // the bondsman has his hand out every morning until it is paid
+  #debt() {
+    const g = this.game;
+    if (!this.owed || this.paid === g.clock.day) return;
+    if (this.paid == null) { this.paid = g.clock.day; return; }
+    this.paid = g.clock.day;
+    const piece = Math.min(g.money, this.owed, Math.max(100, Math.ceil(this.owed / 5)));
+    this.owed -= piece;
+    if (piece) g.earn(-piece, this.owed ? `Bondsman, ${money(this.owed)} to go` : 'Bondsman, paid off');
   }
 
   // ---- in and out ----
@@ -198,7 +322,10 @@ export class Ops {
   #enter(id, back, heist = null, bought = () => false, story = null) {
     const g = this.game, p = g.player, { world, scene } = g;
     const field = id === 'shipyard';
-    const room = field ? this.yard : buildMap(id, 9000 + (this.visits++ % 12) * 120, 9000);
+    const s = id === 'jail' ? this.sentence : null;
+    const room = field ? this.yard : buildMap(id, 9000 + (this.visits++ % 12) * 120, 9000, s ? prison(s.tier, s.seed, s) : undefined);
+    for (const t of room.things || []) { const o = made(g, t.kind, 0, '', [12, 34]); o.position.set(t.x, t.y, t.z); o.rotation.y = t.yaw; room.pieces[t.piece].add(o); }
+    if (s) room.decks = [{ x0: room.cx - 270, x1: room.cx + 270, z0: room.cz - 230, z1: room.cz + 340, y: 0 }];
     const job = this.job = {
       id, heist, room, bought, have: {}, bag: 0, alarm: null, shots: false, task: null, t: 0, grace: 3,
       blind: bought('blind'), dark: bought('nolaser'), story, took: false, guards: [], cameras: [], lasers: [], extras: [], cones: [], pending: null,
@@ -226,6 +353,7 @@ export class Ops {
       g.town.enterMap(room, back);
       this.#hideCity(true);
       for (const door of room.doors) world.addWalls(`op-${door.id}`, door.walls);
+      if (s) this.#raise(room);
     }
     // the things lying about that he can arm himself with
     for (const spot of job.spots) {
@@ -244,6 +372,7 @@ export class Ops {
     for (const spec of list) this.#post({ ...spec, slow: spec.slow || bought('slow') });
     // what stands parked in the yard
     for (const c of room.cars || []) {
+      if (c.hours) continue;
       if (!g.fleet.free(c.x, c.z, 2)) continue;
       const car = g.fleet.add(g.garage.make(c.kind));
       car.place(c.x, c.z, c.yaw, world);
@@ -251,9 +380,10 @@ export class Ops {
       job.cars.push(car);
     }
     for (const who of room.crowd) {
-      const ped = g.crowd.add(g.cast.make(pick(['male_adult_01', 'male_adult_03', 'male_adult_05', 'male_adult_09', 'male_adult_11']), who.tint), who.x, who.z);
+      const ped = g.crowd.add(g.cast.make(pick(['male_adult_02', 'male_adult_03', 'male_adult_04', 'male_adult_05', 'male_adult_06', 'male_adult_08', 'male_adult_09', 'male_adult_10', 'male_adult_11', 'male_adult_12', 'male_adult_14', 'male_adult_17', 'male_adult_20']), who.tint), who.x, who.z);
       ped.yaw = who.yaw;
       ped.keep = true;
+      if (this.lofty) { ped.up = true; ped.pos.y = who.y || 0; }
       ped.post = { x: who.x, z: who.z, yaw: who.yaw, clips: who.clips };
       job.extras.push(ped);
     }
@@ -268,7 +398,7 @@ export class Ops {
     this.#link();
     this.el.hidden = false;
     this.noiseEl.hidden = false;
-    g.hud.banner(NAMES[id], id === 'jail' ? 'Serve it, buy your way out, or get out' : 'Crouch with C. Seen? Drop him before he calls it in', '#e8e6df', story ? 2.5 : 4);
+    g.hud.banner(NAMES[id] || this.sentence.name, id === 'jail' ? `${this.sentence.level.toLowerCase()}. Serve it, make bail, or find a way out` : 'Crouch with C. Seen? Drop him before he calls it in', '#e8e6df', story ? 2.5 : 4);
   }
 
   #end(job) {
@@ -280,6 +410,7 @@ export class Ops {
     for (const { prop } of job.props) prop.removeFromParent();
     for (const car of job.cars) if (car !== g.player.car) g.fleet.remove(car); else car.keep = false;
     for (const gd of job.guards) gd.mark?.remove();
+    if (job.room.prison) this.#raze(job.room);
     for (const door of job.room.doors) {
       g.world.dropWalls(`op-${door.id}`);
       if (job.room.field) g.world.addWalls(`op-${door.id}`, door.walls);
@@ -315,12 +446,13 @@ export class Ops {
     spec.path.forEach(([x, z], i) => {
       if (Math.hypot(x - job.room.spawn.x, z - job.room.spawn.z) > Math.hypot(spec.path[start][0] - job.room.spawn.x, spec.path[start][1] - job.room.spawn.z)) start = i;
     });
-    const [x, z] = spec.path[start];
+    const [x, z, y = 0] = spec.path[start];
     const who = pick(names[spec.kind]);
-    const tint = spec.kind === 'thug' ? 0x4a3d52 : spec.kind === 'welder' ? 0x6a5a48 : spec.kind === 'docker' ? 0xd88a1e : null;
+    const tint = { thug: 'leather', welder: 'coverall', docker: 'hivis' }[spec.kind] || null;
     const ped = g.crowd.add(g.cast.make(who, tint), x, z);
     if (spec.kind === 'foreman') ped.cop = false;
     ped.keep = true;
+    if (this.lofty) { ped.up = true; ped.pos.y = y; }
     ped.yaw = Math.atan2(job.room.cx - x, job.room.cz + job.room.d / 2 - z);
     // a man with a routine begins it at the beginning, and takes his time over it
     const gd = { ...spec, ped, i: start, wait: spec.routine?.[start % spec.routine.length].stay ?? 1.5, state: alert ? 'alert' : 'round', meter: 0, seen: null, sees: false, hp: ped.hp, shot: 1.2, timer: 0, found: 0, cone: this.#cone(g.scene) };
@@ -358,7 +490,7 @@ export class Ops {
       return;
     }
     if (gd.routine) { this.#routine(gd, o, dt); return; }
-    const [x, z] = gd.path[gd.i];
+    const [x, z, y] = gd.path[gd.i];
     // someone with one place to be: there, facing the work
     if (gd.clip && gd.path.length === 1) {
       if (Math.hypot(x - o.pos.x, z - o.pos.z) > 0.35) { const to = this.#route(o.pos, { x, z }); o.walkTo(to.x, to.z, 1.1, dt, g.world); return; }
@@ -372,7 +504,7 @@ export class Ops {
       o.person.play('look_around', 0.4);
       return;
     }
-    if (!gd.to || (gd.think -= dt) <= 0) { gd.to = this.#route(o.pos, { x, z }); gd.think = 0.35; }
+    if (!gd.to || (gd.think -= dt) <= 0) { gd.to = this.#route(o.pos, { x, z, y }); gd.think = 0.35; }
     o.walkTo(gd.to.x, gd.to.z, gd.slow ? 0.75 : 1.15, dt, g.world);
     // arrived, or stuck against something: on to the next
     gd.stuck = (gd.stuck || 0) + dt;
@@ -426,10 +558,11 @@ export class Ops {
   // ---- getting about ----
 
   #clear(a, b) {
-    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), ya = this.lofty ? a.y ?? b.y ?? 0 : 0, yb = this.lofty ? b.y ?? ya : 0;
+    if (Math.abs(ya - yb) > 2.2) return false;
     if (d < 0.3) return true;
-    eye.set(a.x, 0.4, a.z);
-    way.set(dx / d, 0, dz / d);
+    eye.set(a.x, ya + 0.4, a.z);
+    way.set(dx / d, (yb - ya) / d, dz / d);
     return this.game.world.rayWalls(eye, way, d) >= d - 0.05;
   }
 
@@ -470,7 +603,12 @@ export class Ops {
     way.set(dx, at.y + height - y, dz);
     const length = way.length();
     way.divideScalar(length || 1);
-    return this.game.world.rayWalls(eye, way, length) >= length - 0.35 ? 1 - d / range * 0.7 : 0;
+    // a floor between them
+    if (this.lofty) for (const [x0, z0, x1, z1, h] of this.job.room.floors) {
+      const t = (h - eye.y) / ((way.y * length) || 1e-6), px = eye.x + dx * t, pz = eye.z + dz * t;
+      if (t > 0 && t < 1 && px > x0 && px < x1 && pz > z0 && pz < z1) return 0;
+    }
+    return this.game.world.rayWalls(eye, way, length, true) >= length - 0.35 ? 1 - d / range * 0.7 : 0;
   }
 
   // the fan on the floor that shows what each can see
@@ -480,21 +618,23 @@ export class Ops {
     const index = [];
     for (let i = 1; i < 13; i++) index.push(0, i + 1, i);
     g.setIndex(index);
-    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x46d17f, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide }));
+    // paint on the floor, so that it is as bright as the floor is and no more
+    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(14 * 3).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x46d17f, transparent: true, opacity: 0.17, depthWrite: false, roughness: 1 }));
     mesh.frustumCulled = false;
     scene.add(mesh);
     return mesh;
   }
 
-  #fan(mesh, x, z, yaw, range, half, meter) {
+  #fan(mesh, x, z, yaw, range, half, meter, y = 0) {
     const at = mesh.geometry.attributes.position;
-    at.setXYZ(0, x, 0.04, z);
+    at.setXYZ(0, x, y + 0.04, z);
     for (let i = 0; i < 13; i++) {
       const a = yaw - half + half * 2 * i / 12;
-      eye.set(x, 0.5, z);
+      eye.set(x, y + 0.5, z);
       way.set(Math.sin(a), 0, Math.cos(a));
       const t = this.game.world.rayWalls(eye, way, range);
-      at.setXYZ(i + 1, x + way.x * t, 0.04, z + way.z * t);
+      at.setXYZ(i + 1, x + way.x * t, y + 0.04, z + way.z * t);
     }
     at.needsUpdate = true;
     mesh.material.color.setHex(meter > 0.66 ? 0xff3b30 : meter > 0.25 ? 0xffc53d : 0x46d17f);
@@ -502,14 +642,17 @@ export class Ops {
 
   #dropCone(mesh) { mesh.removeFromParent(); mesh.geometry.dispose(); mesh.material.dispose(); }
 
-  #within(list, p) { return list.some(([x0, z0, x1, z1]) => p.x > x0 && p.x < x1 && p.z > z0 && p.z < z1); }
+  #within(list, p) { return list.some(([x0, z0, x1, z1, y = -9]) => p.x > x0 && p.x < x1 && p.z > z0 && p.z < z1 && p.y > y); }
 
   // is being seen, here and now, something to worry about
   #wrong() {
     const g = this.game, p = g.player, job = this.job;
     if (job.id !== 'jail') return true;
     const night = g.clock.hour >= 22 || g.clock.hour < 6;
-    return this.#within(job.room.restricted, p.pos) || (night && !this.#within(job.room.roofs, p.pos)) || !!(job.task && job.task.spot.sly);
+    if (job.task && job.task.spot.sly) return true;
+    // in their uniform only a face close to, or running, gives him away
+    if (job.have.uniform) return Math.hypot(p.vel.x, p.vel.z) > 4.6 || job.guards.some((gd) => gd.sees && gd.ped.pos.distanceTo(p.pos) < 2.4);
+    return this.#within(job.room.restricted, p.pos) || (night && !this.#within(job.room.roofs, p.pos));
   }
 
   noise(at, radius) {
@@ -557,7 +700,7 @@ export class Ops {
     for (const gd of job.guards) {
       const o = gd.ped;
       if ((gd.state !== 'alert' && !(giving && gd.state === 'react')) || !o.fighting || o.ragdoll || gd.kind === 'welder') { gd.grab = 0; continue; }
-      const d = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z);
+      const d = Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) + (Math.abs(o.pos.y - p.pos.y) > 1.3 ? 9 : 0);
       gd.grab = gd.sees && d < (giving ? 3.5 : 1.25) && !p.rolling ? (gd.grab || 0) + dt : 0;
       if (gd.grab < GRAB) continue;
       job.task = null;
@@ -576,14 +719,19 @@ export class Ops {
     job.bag = 0;
     if (job.room.field) this.#end(job); else g.town.leave();
     if (g.player.car) g.leave();
-    g.police.clear();
-    this.arrest(2);
+    // what the job itself comes to, on top of whatever he did getting in
+    const rap = g.police.rap;
+    rap.trespass = (rap.trespass || 0) + 1;
+    if (/vault|jewel|depot|bank/.test(job.id)) rap.burglary = (rap.burglary || 0) + 1;
+    g.booking.start(2);
   }
 
   #caught(why) {
     const g = this.game;
     this.sentence.days += 1;
-    g.hud.toast(`${why}. Back to your cell, a day added`);
+    // whatever he was at when they found him is put right
+    if (this.job.task?.spot.do === 'dig' || this.job.have.dug) this.sentence.dug = 0;
+    g.hud.toast(`${why}. Everything on you is gone, and a day added`);
     g.town.leave();             // and straight back in, everything locked again
     this.resume();
     g.keep();
@@ -631,13 +779,13 @@ export class Ops {
       else if (heard) {
         // noise turns him to look; only right on top of him does it give the game away
         gd.meter = Math.max(gd.meter, Math.min(gap < 2.5 && loud.level > 0.6 ? 1 : 0.7, gd.meter + dt * loud.level * (1.6 - gap / loud.reach)));
-        gd.seen = { x: p.pos.x, z: p.pos.z };
+        gd.seen = { x: p.pos.x, y: p.pos.y, z: p.pos.z };
       } else gd.meter = Math.max(0, gd.meter - dt * 0.3);
       // hurt, and still standing
       if (o.hp < gd.hp - 1) { gd.hp = o.hp; gd.meter = 1; }
       const busy = gd.state === 'alert' || gd.state === 'react';
       if (gd.state === 'react') {
-        if (gd.sees) { gd.saw = job.t; gd.seen = { x: p.pos.x, z: p.pos.z }; }
+        if (gd.sees) { gd.saw = job.t; gd.seen = { x: p.pos.x, y: p.pos.y, z: p.pos.z }; }
         gd.meter = 1;
         if ((gd.count -= dt) <= 0) {
           // out of his sight long enough, he is not sure what he saw
@@ -649,7 +797,7 @@ export class Ops {
         if (!busy) this.#react(gd, job.id === 'jail' ? 'A guard has seen you' : 'They have seen you');
       } else if (gd.meter > 0.3 && !busy) {
         gd.state = 'look';
-        if (gd.sees) gd.seen = { x: p.pos.x, z: p.pos.z };
+        if (gd.sees) gd.seen = { x: p.pos.x, y: p.pos.y, z: p.pos.z };
         gd.timer = 5;
       }
       // a colleague on the floor
@@ -662,7 +810,7 @@ export class Ops {
         }
       }
       most = Math.max(most, gd.meter);
-      if (gd.cone.visible) this.#fan(gd.cone, o.pos.x, o.pos.z, o.yaw, gd.range || 12, 0.85, gd.meter);
+      if (gd.cone.visible) this.#fan(gd.cone, o.pos.x, o.pos.z, o.yaw, gd.range || 12, 0.85, gd.meter, this.lofty ? o.pos.y : 0);
     }
     const night = g.clock.hour >= 20 || g.clock.hour < 6;
     job.cameras.forEach((c, i) => {
@@ -693,7 +841,7 @@ export class Ops {
       job.alarm.came = true;
       const { cx, cz } = job.room;
       for (const x of [-1, 0, 1]) this.#post({ kind: 'police', path: [[cx + x * 0.8, cz + 1.2], [cx + x * 3, cz + 6]] }, true);
-      g.hud.toast('The police are in');
+      g.hud.toast(job.id === 'jail' ? 'Every officer on the shift is coming' : 'The police are in');
     }
     // nobody has set eyes on him for a while: back to the rounds, warier
     if (job.alarm) {
@@ -707,8 +855,11 @@ export class Ops {
     this.#arrest(dt);
     this.#tags();
     this.#task(dt);
+    if (this.job !== job) return;       // what he was doing got him out
     this.#words(most);
     this.#hunted();
+    if (this.lofty) this.#lamps(dt);
+    if (this.lofty && (job.look = (job.look || 0) - dt) <= 0) { job.look = 1.5; this.#van(); }
     if (job.pending) { const run = job.pending; job.pending = null; run(); }
   }
 
@@ -841,8 +992,12 @@ export class Ops {
     let best = null, gap = 1.35;
     for (const s of this.job.spots) {
       if (s.do === 'dump' && !this.game.bodies.carrying) continue;
+      if (this.lofty && (Math.abs((s.y || 0) - p.y) > 1.5 || (s.when && !s.when(this)))) continue;
       const d = Math.hypot(p.x - s.x, p.z - s.z) - (s.do === 'dump' ? 0.9 : 0);
-      if (d < gap) { gap = d; best = s; }
+      if (d >= gap) continue;
+      // not through the wall between one cell and the next
+      if (this.lofty && d > 0.4 && ['escape', 'through', 'dig'].includes(s.do) && !this.#clear({ x: p.x, z: p.z, y: s.y || 0 }, s)) continue;
+      gap = d; best = s;
     }
     return best;
   }
@@ -965,18 +1120,21 @@ export class Ops {
       }
       case 'take':
         job.have[spot.key] = true;
-        g.hud.toast(spot.key === 'card' ? 'You have the keycard' : 'You have the bolt cutters');
+        g.hud.toast({ card: 'You have the keycard', spoon: 'A spoon, up your sleeve', sack: 'A laundry sack', rope: 'Four sheets, knotted. It will hold' }[spot.key] || 'You have the bolt cutters');
         gone();
         break;
       case 'cameras': job.blind = true; g.hud.toast('Cameras off'); gone(); break;
       case 'fuse': job.dark = true; g.hud.toast('The beams are dead'); gone(); break;
       case 'open': {
         const door = room.doors.find((d) => d.id === spot.door);
+        if (!door || !room.pieces[door.piece].visible) { gone(); break; }
         room.pieces[door.piece].visible = false;
         g.world.dropWalls(`op-${door.id}`);
         this.#link();
         g.sound.tone(180, 0.2, 0.4, 90);
         gone();
+        job.spots = job.spots.filter((q) => q.door !== spot.door);
+        if (spot.door.startsWith('cut') && !job.spots.some((q) => q.door?.startsWith('cut'))) job.have.fence = true;
         break;
       }
       case 'case':
@@ -998,14 +1156,37 @@ export class Ops {
       case 'sleep': this.#serve(1); if (this.sentence) { g.clock.skip(((31 - g.clock.hour) % 24 || 24) * 60); g.hud.toast(`Morning.  ${this.sentence.days} to go`); } break;
       case 'laundry': g.earn(12, 'Laundry shift'); g.clock.skip(240); this.#serve(0.5); break;
       case 'lift': g.town.life.fitness = Math.min(1, (g.town.life.fitness || 0) + 0.05); g.clock.skip(60); g.hud.toast('Stronger'); break;
-      case 'bail': {
-        const cost = bail(this.sentence.stars);
-        if (g.money < cost) { g.hud.toast(`Bail is ${money(cost)}. You do not have it`); return; }
-        g.earn(-cost, 'Bail');
-        this.#release('Bailed out');
+      case 'bail': this.bail(); break;
+      case 'dig': {
+        const t = this.sentence;
+        t.dug += spot.time;
+        g.sound.burst(0.12, 0.2, 1800, 500, 'bandpass');
+        if (t.dug < spot.all) { g.hud.toast(`Mortar down the pan.  ${Math.round(t.dug / spot.all * 100)}% loose`); g.keep(); break; }
+        job.have.dug = true;
+        g.hud.toast('The grille comes away in your hands');
+        gone();
         break;
       }
-      case 'escape': this.#escape(); break;
+      case 'climb': job.have.hatch = true;
+      // fall through: either way he comes out somewhere else
+      case 'through': p.pos.set(spot.to[0], spot.to[2], spot.to[1]); p.vel.set(0, 0, 0); break;
+      case 'talk': {
+        const t = this.sentence, more = room.ways[t.known];
+        gone();
+        if (!more) { g.hud.toast(pick(['“You know everything I know.”', '“Keep your head down and do your time.”', '“Not in front of him.”'])); break; }
+        t.known++;
+        g.hud.toast(`“${ROUTES[more].name}. ${ROUTES[more].steps[0][1]}, that’s where you start.”`);
+        g.sound.ping();
+        break;
+      }
+      case 'uniform':
+        job.have.uniform = true;
+        g.disguise.wear(OUTFITS.findIndex((o) => o.id === 'officer'));
+        g.hud.toast('Walk, do not run, and do not let them look you in the face');
+        gone();
+        break;
+      case 'heal': p.health = 100; g.clock.skip(45); g.hud.toast('Patched up'); break;
+      case 'escape': this.#escape(spot); break;
     }
   }
 
@@ -1023,16 +1204,17 @@ export class Ops {
     g.keep();
   }
 
-  #escape() {
+  #escape(spot) {
     const g = this.game;
     this.sentence = null;
-    // ashore by the river
-    const n = g.nav.nearest(g.places.home.x + 260, g.places.home.z, (e) => e.drive);
-    const s = g.nav.point(n.edge, 1, n.s, n.edge.width / 2 + 1.8);
-    g.town.inside.back = { x: s.x, z: s.z, yaw: -Math.PI / 2 };
     g.town.leave();
-    g.police.report({ kind: 'escape', id: ++g.police.event, at: g.player.at.clone(), seen: g.police.describe(8), police: true });
-    g.hud.banner('OUT', 'They are looking for you', '#f87171', 4);
+    // some way off from where they took him, with the alarm just going up
+    const s = this.kerb(170);
+    g.player.pos.set(s.x, g.world.floorAt(s.x, s.z), s.z);
+    g.crowd.fill(g.player.at, 6, 999);
+    g.police.report({ kind: 'escape', id: ++g.police.event, at: g.player.at.clone(), seen: g.police.describe(8), police: false });
+    g.hud.banner('OUT', `${spot?.from || 'You are out'}. They know by now`, '#f87171', 5);
+    g.sound.win();
     g.keep();
   }
 
@@ -1083,11 +1265,11 @@ export class Ops {
     else if (this.#atExit()) prompt = job.story ? (job.took ? 'E   Get out' : '') : job.bag ? `E   Get out with ${money(job.bag)}` : 'E   Leave';
     if (!prompt && !busy) prompt = g.bodies.hint();
     g.hud.prompt(prompt);
-    let text = NAMES[job.id];
-    if (job.id === 'jail' && this.sentence) text += `   ·   ${this.sentence.days} day${this.sentence.days === 1 ? '' : 's'} left   ·   bail ${money(bail(this.sentence.stars))}`;
+    let text = NAMES[job.id] || this.sentence?.name || '';
+    if (job.id === 'jail' && this.sentence) text += `   ·   ${Math.ceil(this.sentence.days)} day${this.sentence.days <= 1 ? '' : 's'} left   ·   bail ${money(this.sentence.bail)}`;
     else if (!job.story || job.bag) text += `   ·   bag ${money(job.bag)}`;
     this.#list();
-    const carried = Object.keys(job.have).map((k) => ({ card: 'keycard', gate: 'gate keys', cutters: 'bolt cutters', key: 'store key', fuse: 'fuse map' }[k] || k));
+    const carried = Object.keys(job.have).map((k) => ({ card: 'keycard', gate: 'gate keys', cutters: 'bolt cutters', key: 'store key', fuse: 'fuse map', uniform: 'an officer’s uniform' }[k] ?? k)).filter((w) => !['dug', 'fence', 'hatch'].includes(w));
     if (carried.length) text += `   ·   ${carried.join(', ')}`;
     if (job.alarm) text += job.alarm.came ? '   ·   ALARM: break line of sight' : `   ·   ALARM: police in ${Math.ceil(job.alarm.left)} s`;
     const [line, meter] = this.el.children;
@@ -1101,8 +1283,9 @@ export class Ops {
   // the night's work, ticked off
   #list() {
     const job = this.job, el = this.listEl;
-    el.hidden = job.id !== 'shipyard';
+    el.hidden = job.id !== 'shipyard' && !this.lofty;
     if (el.hidden) return;
+    if (this.lofty) { const words = this.sentence ? plans(this.sentence, job) : ''; if (el.textContent !== words) el.textContent = words; return; }
     const done = (spot) => !job.spots.some(spot);
     const lines = [
       [job.have.key, 'Kessler’s key'],
@@ -1120,6 +1303,12 @@ export class Ops {
   contain(camera) {
     const job = this.job;
     if (!job) return;
+    if (this.lofty) {
+      const p = this.game.player.pos, c = camera.position, over = ([x0, z0, x1, z1], q, m = 0) => q.x > x0 - m && q.x < x1 + m && q.z > z0 - m && q.z < z1 + m;
+      for (const lid of job.room.lids) if (over(lid, p) && p.y < lid[4] - 1 && p.y > lid[5] - 0.6) c.y = Math.min(c.y, lid[4] - 0.22);
+      for (const f of job.room.floors) if (over(f, c, 0.1)) { if (p.y > f[4] - 0.4) c.y = Math.max(c.y, f[4] + 0.2); else if (p.y < f[4] - 1) c.y = Math.min(c.y, f[4] - 0.36); }
+      return;
+    }
     if (job.room.ceiling || this.#within(job.room.roofs, this.game.player.pos)) camera.position.y = Math.min(camera.position.y, CEILING - 0.2);
     // and under the hull
     if (job.room.low?.length && this.#within(job.room.low, this.game.player.pos)) camera.position.y = Math.min(camera.position.y, 2.05);

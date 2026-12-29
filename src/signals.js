@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CITY } from './state.js';
+import { NIGHT } from './world.js';
 import { clamp } from './util.js';
 
 // a long green, because the streets are wide; then a moment with everyone stopped
@@ -310,10 +311,10 @@ export class Signals {
     this.time += dt;
     for (let axis = 0; axis < 2; axis++) {
       const lit = ['red', 'amber', 'green'].indexOf(this.state(axis));
-      this.lamps[axis].forEach((mesh, i) => { mesh.material.emissiveIntensity = i === lit ? 2.6 : 0.05; });
+      this.lamps[axis].forEach((mesh, i) => { mesh.material.emissiveIntensity = i === lit ? 2.6 - 1.2 * NIGHT.value : 0.05; });
       const walk = this.walk(axis), blink = this.time % 1 < 0.55;
-      this.walkers[axis][0].material.emissiveIntensity = walk === 'stop' || walk === 'flash' && blink ? 3 : 0.04;
-      this.walkers[axis][1].material.emissiveIntensity = walk === 'walk' ? 2.8 : 0.04;
+      this.walkers[axis][0].material.emissiveIntensity = walk === 'stop' || walk === 'flash' && blink ? 3 - 1.5 * NIGHT.value : 0.04;
+      this.walkers[axis][1].material.emissiveIntensity = walk === 'walk' ? 2.8 - 1.4 * NIGHT.value : 0.04;
     }
     if (!this.centre || Math.hypot(at.x - this.centre.x, at.z - this.centre.z) > 30 || this.built !== this.game.nav.edges.size) this.#raise(at);
   }

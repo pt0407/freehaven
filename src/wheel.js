@@ -28,6 +28,8 @@ export class Wheel {
     this.x = this.y = 0;
     this.pick = this.game.player.weapon;
     this.el.hidden = false;
+    // a picture of each, once it has been taken
+    this.slots.forEach((slot, i) => { if (!i || slot.querySelector('canvas')) return; const pic = this.game.stills.copy(WEAPONS[i].id); if (pic) slot.prepend(pic); });
     this.#draw();
   }
 

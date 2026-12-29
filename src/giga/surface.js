@@ -106,23 +106,23 @@ export function farMaterial(map, size) {
   return m;
 }
 
-export const TIDE = { value: 0 };
+export const TIDE = { value: 0 }, TROPIC = { value: 0 };
 export function waterMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: 0x16323f, roughness: 0.07, metalness: 0.0, envMapIntensity: 1.15, transparent: true, depthWrite: true });
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { grainMap: { value: patterns() }, tide: TIDE });
+    Object.assign(shader.uniforms, { grainMap: { value: patterns() }, tide: TIDE, tropic: TROPIC });
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute float deep;\nvarying float vDeep;\nvarying vec3 vSpot;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeep = deep;\nvSpot = position + modelMatrix[3].xyz * vec3(1.0, 0.0, 1.0) - floor(modelMatrix[3].xyz * vec3(1.0, 0.0, 1.0) / 4096.0) * 4096.0;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform sampler2D grainMap;\nuniform float tide;\nvarying float vDeep;\nvarying vec3 vSpot;')
-      .replace('#include <map_fragment>', `float shore = smoothstep(0.0, 5.0, vDeep);
-diffuseColor.rgb = mix(vec3(0.075, 0.115, 0.1), vec3(0.012, 0.04, 0.058), shore);
+      .replace('#include <common>', '#include <common>\nuniform sampler2D grainMap;\nuniform float tide;\nuniform float tropic;\nvarying float vDeep;\nvarying vec3 vSpot;')
+      .replace('#include <map_fragment>', `float shore = smoothstep(0.0, mix(5.0, 11.0, tropic), vDeep);
+diffuseColor.rgb = mix(mix(vec3(0.075, 0.115, 0.1), vec3(0.012, 0.04, 0.058), shore), mix(vec3(0.03, 0.165, 0.15), vec3(0.003, 0.045, 0.085), shore), tropic);
 float lap = sin(vDeep * 9.0 - tide * 1.3 + texture2D(grainMap, vSpot.xz / 23.0).a * 9.0);
 float inland = smoothstep(1.2, 2.5, vSpot.y);      // no surf on a lake, and a swamp's water is brown as tea
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.007, 0.0055, 0.003), inland * (1.0 - shore) * 0.94);
 float foam = (1.0 - inland) * smoothstep(0.75, 0.05, vDeep) * smoothstep(0.35, 0.95, lap) * texture2D(grainMap, vSpot.xz / 3.0).g * 1.5;
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.75), clamp(foam, 0.0, 0.8));
-diffuseColor.a = clamp(mix(mix(0.35, 0.86, inland), 0.98, smoothstep(0.0, mix(2.6, 0.9, inland), vDeep)) + foam, 0.0, 1.0) * smoothstep(-0.02, 0.06, vDeep);`)
+diffuseColor.a = clamp(mix(mix(0.35, 0.86, inland), 0.98, smoothstep(0.0, mix(mix(2.6, 3.4, tropic), 0.9, inland), vDeep)) + foam, 0.0, 1.0) * smoothstep(-0.02, 0.06, vDeep);`)
       .replace('#include <normal_fragment_maps>', `{
   vec2 p = vSpot.xz;
   float away = length(vViewPosition), calm = (1.0 - 0.72 * smoothstep(1.2, 2.5, vSpot.y) * smoothstep(5.0, 1.0, vDeep)) / (1.0 + away / 260.0);      // still water in a swamp
@@ -136,6 +136,6 @@ diffuseColor.a = clamp(mix(mix(0.35, 0.86, inland), 0.98, smoothstep(0.0, mix(2.
   };
   // trees stand all round a swamp, so there is less sky in it
   { const was = m.onBeforeCompile; m.onBeforeCompile = (shader) => { was(shader); shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.indirectSpecular *= 1.0 - 0.5 * inland * (1.0 - shore);'); }; }
-  m.customProgramCacheKey = () => 'giga-water4';
+  m.customProgramCacheKey = () => 'giga-water6';
   return m;
 }

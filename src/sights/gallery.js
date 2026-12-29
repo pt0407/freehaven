@@ -2,6 +2,7 @@
 // ramp climbing round it, a long ramp out to the street, and beside it later halls
 // whose roofs are a field of scoops that turn to the north light.
 import { K, TAU, mix, rect, circle, rnd } from './kit.js';
+import { lounge, wallbits } from './fit.js';
 
 export default function* gallery(k) {
   const { far, site } = k, white = '#eceeed', soft = '#dadddc', glass = '#8fa3ad', H = 17, C = [-22, 30], R = 26;     // the corner the quarter circle turns round
@@ -41,8 +42,12 @@ export default function* gallery(k) {
   for (let q = 0; q < 14; q++) picture(-46 + q * 6.9, -31.6, [0, 0, 1], 2.4 + rnd(q) * 2, 1.5 + rnd(q, 2)); for (let q = 0; q < 6; q++) picture(-51.6, -4 + q * 7, [1, 0, 0], 2.2 + rnd(q, 3) * 1.8, 1.6 + rnd(q, 4) * 0.8); for (let q = 0; q < 3; q++) picture(-22.3, 19 + q * 6, [-1, 0, 0], 2.6, 1.8); for (let q = 0; q < 3; q++) picture(26 + q * 7, -8.4, [0, 0, -1], 2.6, 1.8);
   for (let q = 0; q < 11; q++) { k.box(-46 + q * 9, -20, 0.3, 18, 5.3, 5.39, '#fffaf0', K.LAMP); if (q < 5) k.box(-37, -2 + q * 8, 24, 0.3, 5.3, 5.39, '#fffaf0', K.LAMP); }
   // plinths and what stands on them, benches, the desk
-  for (const [u, v, s] of [[-30, -20, 0], [-8, -20, 1], [14, -20, 2], [36, -20, 0], [-37, 6, 1], [-37, 24, 2], [-6, 14, 3]]) { const w = s === 3 ? 3 : 1.1; k.box(u, v, w, w, 0, s === 3 ? 0.4 : 1, white, K.PLAIN); k.solid(rect(u, v, w, w), 2.4); if (s === 0) k.lathe(u, v, [[0.1, 1], [0.34, 1.3], [0.16, 1.7], [0.3, 2], [0.04, 2.4]], 16, '#6d4a2c', K.METAL); else if (s === 1) for (let i = 0; i < 5; i++) k.bar(u, v, 0.5 - i * 0.06, 0.5 - i * 0.06, i * 0.5, 1 + i * 0.3, 1.3 + i * 0.3, hues[i], K.PLAIN); else if (s === 2) for (let i = 0; i < 12; i++) k.rod([u + Math.cos(i) * 0.3, 1, v + Math.sin(i) * 0.3], [u - Math.cos(i * 1.7) * 0.4, 2.3, v - Math.sin(i * 1.7) * 0.4], 0.03, '#222', 4); else for (let i = 0; i < 4; i++) { const a = i / 4 * TAU; k.rod([u + Math.cos(a) * 1.2, 0.4, v + Math.sin(a) * 1.2], [u, 6.5, v], 0.1, '#c4392d', 6, K.PLAIN); k.lathe(u + Math.cos(a) * 1.6, v + Math.sin(a) * 1.6, [[0.02, 4.4 + i * 0.5], [0.5, 4.8 + i * 0.5], [0.02, 5.2 + i * 0.5]], 12, hues[i], K.PLAIN); } }
-  for (const [u, v] of [[-19, -20], [3, -20], [25, -20], [-37, 15]]) { k.box(u, v, 2.4, 0.6, 0.36, 0.46, '#8a6038', K.BOARDS); for (const s of [-1, 1]) k.box(u + s, v, 0.1, 0.5, 0, 0.36, '#2a2a2a'); } k.box(-12, 4, 6, 1.1, 0, 1.1, white, K.PLAIN); k.solid(rect(-12, 4, 6, 1.1), 1.1); k.sign('TICKETS', -12, 0.3, 4.57, 0, 3, 0.5, { ink: '#c4392d', lit: 0.4, day: 0.2 }); k.sign(site.name, 0, 10, -7.9, 0, 24, 1.5, { ink: '#c4392d', lit: 0.6, day: 0.3 });
+  for (const [u, v, s] of [[-30, -20, 0], [-8, -20, 1], [14, -20, 2], [36, -20, 3], [-37, 6, 4], [-37, 24, 5]]) k.item('sculpture', u, v, s, { words: `2.7 ${s}`, seed: s, far: true });
+  k.item('sculpture', -6, 14, 0.4, { words: '6.4 4', seed: 7, far: true }); k.item('sculpture', -20, 30, 1, { words: '3.4 1', seed: 9, far: true });
+  for (const [u, v, s] of [[-19, -25, 0], [3, -25, 1], [25, -25, 2], [41, -15, 3], [-44, 15, 4]]) k.item(s % 2 ? 'bust' : 'showcase', u, v, 0, { seed: s, far: true }); for (const u of [-41, -20, 1.4, 22]) k.item('ropeposts', u, -29.8, 0, { words: '3' });
+  for (const s of [0, 1, 2]) { k.item('greentub', 14 + s * 3, 24 - s * 7, 0, { seed: s }); k.item('foodtable', 8 + s * 2, 6 + s * 5, 0.3, { seed: 1 }); } lounge(k, -14, 22, 0.8, { y: 0.075, seed: 2 }); k.item('leaflets', -7.6, 4.4, 0, {}); k.item('ropeposts', -12, 7.4, 0, { words: '4' }); wallbits(k, 34, -8.6, Math.PI, { set: ['waterfountain', 'bintrio'] });
+  k.front(16, -7.6, 4, -7.6, { h: 3, top: 3.9, name: 'THE GALLERY SHOP', trade: 'books', colour: '#e8e7e2', ink: '#c4392d', seed: 4 });
+  for (const [u, v] of [[-19, -20], [3, -20], [25, -20], [-37, 15]]) { k.item('gallerybench', u, v, 0, { far: true }); k.item('gallerybench', u + 1.7, v, 0, { far: true }); } k.item('reception', -12, 4, 0, { words: '6', seed: 3, far: true }); k.sign('TICKETS', -12, 2.6, 3.2, 0, 3, 0.5, { ink: '#c4392d', lit: 0.4, day: 0.2 }); k.sign(site.name, 0, 10, -7.9, 0, 24, 1.5, { ink: '#c4392d', lit: 0.6, day: 0.3 });
   k.leave();
   for (const [u, v, y] of [[-10, 60, Math.PI], [4, 62, Math.PI], [40, 66, Math.PI], [-80, 20, Math.PI / 2]]) k.item('bench', u, v, y); for (const u of [-60, -30, 10, 50]) k.item('roadlamp', u, k.d / 2 - 14, 0); void C; void R;
 }

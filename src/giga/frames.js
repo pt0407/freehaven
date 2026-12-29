@@ -37,7 +37,7 @@ export class Frames {
 
   update(dt) {
     const g = this.game, s = g.state;
-    if (!s.giga || this.busy || (this.tick += dt) < 0.5) return;
+    if (!s.giga || this.busy || g.town?.room || (this.tick += dt) < 0.5) return;
     this.tick = 0;
     const p = g.player.at, w = this.whole(p), far = Math.max(Math.abs(w.x), Math.abs(w.z));
     if (this.home ? far > HOME : far < BACK || p.x < -EDGE || p.x > -INNER || p.z < -EDGE || p.z > -INNER) { this.go(w.x, w.z); return; }
@@ -66,8 +66,15 @@ export class Frames {
     g.camera.position.x += dx; g.camera.position.z += dz;
     p.eyeY = null; g.dry = null; this.known.clear();
     // the ground, then what stands on it
-    const until = performance.now() + 12000;
-    while (performance.now() < until) { s.update(0.3, p.at, 30); if (s.height(p.at.x, p.at.z) != null && !s.pending.size && !s.ready.length && !s.job && !s.todo.length) break; await wait(30); }
+    // what is far off may come later, but never before the streets round him: a busy Mac takes its time
+    const from = performance.now(), all = () => !s.pending.size && !s.ready.length && !s.job && !s.todo.length;
+    for (;;) {
+      s.update(0.3, p.at, document.hidden ? 400 : 30);
+      const under = s.height(p.at.x, p.at.z) != null, gone = performance.now() - from;
+      if (under && (all() || (gone > 12000 && s.settled(p.at)))) break;
+      if (gone > 90000) { console.warn('the streets here never came'); break; }
+      await wait(30);
+    }
     // set down in the lane of a plain street, part of the way along it, never in the middle of a crossing
     const plain = (e) => e.drive && !e.fast && !e.quick && !e.ramp;
     if (land) { const spot = g.nav.nearest(p.at.x, p.at.z, (e) => plain(e) && e.len > 45 && !/^(US|SR|INTERSTATE|COUNTY)/i.test(e.name || '')) || g.nav.nearest(p.at.x, p.at.z, plain); if (spot) spot.s = Math.min(Math.max(spot.s, Math.min(spot.edge.len / 2, 34)), Math.max(spot.edge.len / 2, spot.edge.len - 34)); if (spot?.edge && Math.hypot(...(({ x, z }) => [x - p.at.x, z - p.at.z])(g.nav.point(spot.edge, 1, spot.s, 0))) < 3500) { const q = g.nav.point(spot.edge, 1, spot.s, p.car ? 2 : spot.edge.width / 2 + 1.4); p.at.x = q.x; p.at.z = q.z; yaw ??= Math.atan2(spot.edge.pts.at(-1)[0] - spot.edge.pts[0][0], spot.edge.pts.at(-1)[1] - spot.edge.pts[0][1]); } }
@@ -78,6 +85,7 @@ export class Frames {
     g.boroughs.prime(p.at);
     g.density.reset(); g.density.jumped = true;
     this.last = undefined;
+    g.branches?.swap();
     if (!quiet) { fade.style.transition = 'opacity .6s'; fade.style.opacity = '0'; }
     this.busy = false;
   }
@@ -91,6 +99,7 @@ export class Frames {
     g.state.shift(0, 0);
     if (g.phone?.way) g.phone.way = null;
     this.known.clear(); this.last = undefined; g.density.jumped = true;
+    g.branches?.swap();
   }
 
   // by name, for the map, tickets and tests: "Chicago", or [km east, km south]

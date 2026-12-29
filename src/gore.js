@@ -4,6 +4,7 @@
 // passes through are split, both ends are closed with flesh and bone, and what
 // came off becomes a loose thing with a physics body of its own. F picks it up.
 import * as THREE from 'three';
+import { crater } from './bullets.js';
 import { CUTS, STRUCK, FAR_END, share } from './cuts.js';
 
 // the solid shape of a person: [from, to, radius, part, bone a wound stays on]
@@ -125,17 +126,20 @@ float wounds(inout vec3 colour) {
 function dress(material, uniforms, loose) {
   const made = material.clone();
   if (loose) made.defines = { ...made.defines, BIND_ATTRIBUTE: '' };
+  // dyed clothes stay the colour they were
+  const key = material.customProgramCacheKey(), dyed = key.startsWith('dyed');
   made.onBeforeCompile = (shader) => {
+    if (dyed) material.onBeforeCompile(shader);
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBind;\n#ifdef BIND_ATTRIBUTE\nattribute vec3 bindAt;\n#endif')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n#ifdef BIND_ATTRIBUTE\nvBind = bindAt;\n#else\nvBind = position;\n#endif');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${GLSL}`)
-      .replace('#include <map_fragment>', '#include <map_fragment>\nfloat wet = wounds(diffuseColor.rgb);')
+      .replace(dyed ? '//dyed' : '#include <map_fragment>', `${dyed ? '' : '#include <map_fragment>'}\nfloat wet = wounds(diffuseColor.rgb);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.22, wet);');
   };
-  made.customProgramCacheKey = () => 'wounded';
+  made.customProgramCacheKey = () => (dyed ? `wounded-${key}` : 'wounded');
   return made;
 }
 
@@ -184,11 +188,7 @@ export class Gore {
     this.puddles = marks(splat(31, true), 40);
     this.prints = marks(sole(), 120);
     this.drips = marks(trickle(), 60, new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0));
-    this.holes = marks(canvas(64, 64, (g) => {
-      const r = g.createRadialGradient(32, 32, 2, 32, 32, 30);
-      r.addColorStop(0, 'rgba(8,7,6,0.95)'); r.addColorStop(0.3, 'rgba(14,12,10,0.85)'); r.addColorStop(0.45, 'rgba(120,112,100,0.5)'); r.addColorStop(1, 'rgba(60,55,50,0)');
-      g.fillStyle = r; g.fillRect(0, 0, 64, 64);
-    }), 200);
+    this.holes = marks(crater(), 240);
     this.meat = new THREE.MeshStandardMaterial({ map: flesh(), roughness: 0.26, side: THREE.DoubleSide });
     this.bone = new THREE.MeshStandardMaterial({ color: 0xd6c9ab, roughness: 0.45, side: THREE.DoubleSide });
     this.meat.userData.gore = this.bone.userData.gore = true;

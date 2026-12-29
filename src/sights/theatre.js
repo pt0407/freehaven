@@ -1,6 +1,7 @@
 // A picture palace of 1929: cream and buff brick in stripes, an onion dome,
 // minarets, a sign ten metres tall, and inside a courtyard under painted stars.
 import { K, TAU, mix, rect, circle, rnd } from './kit.js';
+import { lounge } from './fit.js';
 
 export default function* theatre(k) {
   const { far, site } = k, cream = '#d8c49c', buff = '#a97f4e', trim = '#e6d8b8', green = '#4f8a78', U = -26, W = 116, D = 62, south = 31;
@@ -31,7 +32,8 @@ export default function* theatre(k) {
   k.enter(0.42); yield;
   const foyer = rect(U + 30, 4, 55, 53); k.flat(foyer, 0.07, '#7e2430', K.PLAIN); k.flat(foyer, 9, '#3f2c22', K.PANEL, -1); for (const [a, b, o] of [[[U + 2.6, -22.4], [U + 57.4, -22.4], [0, 0, 1]], [[U + 57.4, -22.4], [U + 57.4, 30.6], [-1, 0, 0]], [[U + 22, 30.6], [U + 2.6, 30.6], [0, 0, -1]], [[U + 57.4, 30.6], [U + 38, 30.6], [0, 0, -1]], [[U + 2.6, 30.6], [U + 2.6, 8], [1, 0, 0]], [[U + 2.6, -12], [U + 2.6, -22.4], [1, 0, 0]]]) k.quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], 9, b[1]], [a[0], 9, a[1]], '#b98a55', K.ASHLAR, o); k.quad([U + 2.6, 4.2, 8], [U + 2.6, 4.2, -12], [U + 2.6, 9, -12], [U + 2.6, 9, 8], '#b98a55', K.ASHLAR, [1, 0, 0]);
   for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { const u = U + 14 + a * 16, v = -12 + b * 15; k.rod([u, 7.4, v], [u, 9, v], 0.05, '#8d6a33', 4, K.GOLD); k.lathe(u, v, [[0.1, 6], [0.75, 6.4], [0.9, 7], [0.4, 7.5]], 10, '#ffd68c', K.LAMP); }
-  for (const v of [-18, 24]) { k.box(U + 30, v, 16, 1.4, 0, 1.1, '#5b2f1c', K.PANEL, { roof: '#caa25a' }); k.solid(rect(U + 30, v, 16, 1.4), 1.1); } k.sign('SWEETS   ·   ICES   ·   POPCORN', U + 30, 3.4, -22.2, 0, 14, 0.9, { ink: '#ffe2a0', lit: 1.2, day: 0.8 });
+  for (const s of [-1, 0, 1]) { k.item('bar', U + 30 + s * 5.4, -18, 0, { words: '5.2', far: true, seed: 1 }); k.item('backbar', U + 30 + s * 5.4, -21.9, 0, { words: '5.2', far: true, seed: 1 }); k.item('sweetjars', U + 14 + s * 2.1, -21.9, 0, { seed: s + 1 }); k.item('sweetjars', U + 46 + s * 2.1, -21.9, 0, { seed: s + 2 }); k.item('standtable', U + 20 + s * 5, -11, s, {}); k.item('standtable', U + 42 + s * 5, -9, s, {}); }
+  for (const s of [-1, 1]) { lounge(k, U + 30 + s * 17, 12, 0, { y: 0.07, seed: s + 3, green: '' }); lounge(k, U + 30 + s * 17, -1, 0, { y: 0.07, seed: s + 3, green: '' }); for (const v of [26, 11, -14.6]) k.item('indoorpalm', U + 30 + s * 25.6, v, 0, { words: '3.8', far: true, seed: v & 3 }); k.item('ropeposts', U + 30 + s * 5, 24, Math.PI / 2, { words: '4' }); k.item('mural', U + 30 + s * 16, 30.45, Math.PI, { words: '3 2.2', y: 1.2, seed: s + 5, far: true }); } k.item('ropeposts', U + 6, -11, Math.PI / 2, { words: '3' }); k.item('ropeposts', U + 6, 7, Math.PI / 2, { words: '3' }); k.sign('SWEETS   ·   ICES   ·   POPCORN', U + 30, 3.4, -22.2, 0, 14, 0.9, { ink: '#ffe2a0', lit: 1.2, day: 0.8 });
   // the way through to the seats; the house, a courtyard with castle walls
   k.wall([U + 2.6, -22.4], [U + 2.6, -12], 9); k.wall([U + 2.6, 8], [U + 2.6, 30.6], 9);
   const x0 = U - 44, x1 = U + 2.4, z0 = -26, z1 = 18, wall = (a, b, o, h = 14) => { k.quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], h, b[1]], [a[0], h, a[1]], '#a98a62', K.ASHLAR, o); k.quad([a[0], h, a[1]], [b[0], h, b[1]], [b[0], 22, b[1]], [a[0], 22, a[1]], '#1a2a5a', K.PLAIN, o); };

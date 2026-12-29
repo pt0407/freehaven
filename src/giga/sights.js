@@ -12,6 +12,7 @@ export const CHECKLIST = {
 };
 // what an answer can be besides a sight
 export const NONE = 'none';                    // it really has none
+export const bridge = (name) => ({ bridge: name });       // stands on an interstate: states/spans.js has it
 export const later = (what) => ({ later: what });      // it has one, and it is still to be made
 
 const EDGE = 14.5;           // from the middle of the street round it to its own ground
